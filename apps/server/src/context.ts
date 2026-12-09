@@ -1,0 +1,17 @@
+import type { Database } from '@artifact-center/db';
+import type { BlobStore } from '@artifact-center/storage';
+import type { Auth } from './auth/auth';
+import type { Config } from './config';
+import type { EmailSender } from './lib/email';
+
+/** Everything a request handler needs. Created once per process. */
+export interface AppContext {
+  config: Config;
+  db: Database;
+  store: BlobStore;
+  auth: Auth;
+  sendEmail: EmailSender | null;
+  now: () => Date;
+  /** Server version, reported to the CLI so it can suggest upgrades. */
+  version: string;
+}

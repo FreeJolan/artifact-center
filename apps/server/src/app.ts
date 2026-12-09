@@ -1,0 +1,68 @@
+import { isHost, parseContentHost } from '@artifact-center/core';
+import { createDatabase, type Database } from '@artifact-center/db';
+import { type BlobStore, LocalBlobStore, S3BlobStore } from '@artifact-center/storage';
+import { Hono } from 'hono';
+import { createAuth } from './auth/auth';
+import type { Config } from './config';
+import type { AppContext } from './context';
+import { createGateway } from './gateway/gateway';
+import { type EmailSender, resendSender } from './lib/email';
+import { hostOf } from './lib/http';
+import { createPlatform } from './platform/platform';
+import { VERSION } from './version';
+
+export interface ContextOverrides {
+  db?: Database;
+  store?: BlobStore;
+  sendEmail?: EmailSender | null;
+  now?: () => Date;
+  version?: string;
+}
+
+export function createStore(config: Config): BlobStore {
+  if (config.storage.kind === 'local') return new LocalBlobStore(config.storage.directory);
+  const { endpoint, region, bucket, accessKeyId, secretAccessKey } = config.storage;
+  return new S3BlobStore({ endpoint, region, bucket, accessKeyId, secretAccessKey });
+}
+
+export function createAppContext(
+  config: Config,
+  overrides: ContextOverrides = {},
+): AppContext & { close?: () => Promise<void> } {
+  let close: (() => Promise<void>) | undefined;
+  let db = overrides.db;
+  if (!db) {
+    const handle = createDatabase(config.databaseUrl);
+    db = handle.db;
+    close = handle.close;
+  }
+  const sendEmail =
+    overrides.sendEmail !== undefined ? overrides.sendEmail : config.email ? resendSender(config.email) : null;
+  return {
+    config,
+    db,
+    store: overrides.store ?? createStore(config),
+    auth: createAuth({ config, db, sendEmail }),
+    sendEmail,
+    now: overrides.now ?? (() => new Date()),
+    version: overrides.version ?? VERSION,
+    close,
+  };
+}
+
+/**
+ * One application for both origins: requests for the platform host go to the platform, requests for
+ * `<id>.<content domain>` go to the content gateway, and anything else is refused.
+ */
+export function createApp(ctx: AppContext) {
+  const platform = createPlatform(ctx);
+  const gateway = createGateway(ctx);
+  const app = new Hono();
+  app.all('*', (c) => {
+    const host = hostOf(c.req.raw);
+    if (isHost(host, ctx.config.appHost)) return platform.fetch(c.req.raw, c.env);
+    if (parseContentHost(host, ctx.config.filesDomain)) return gateway.fetch(c.req.raw, c.env);
+    return c.text('Unknown host', 404);
+  });
+  return app;
+}

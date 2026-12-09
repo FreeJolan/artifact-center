@@ -1,0 +1,201 @@
+// Test harness: a real app on a fresh Postgres database and a temporary local blob store, with sign-in through
+// captured magic-link emails and the CLI device flow.
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { DatabaseHandle } from '@artifact-center/db';
+import { createTestDatabase } from '@artifact-center/db/testing';
+import { createApp, createAppContext } from './app';
+import { loadConfig } from './config';
+import type { AppContext } from './context';
+import type { EmailMessage } from './lib/email';
+
+export const APP = 'http://localhost:8787';
+export const FILES = 'localhost:8787';
+
+export interface Harness {
+  ctx: AppContext;
+  emails: EmailMessage[];
+  fetch: (url: string, init?: RequestInit) => Promise<Response>;
+  advance: (ms: number) => void;
+  close: () => Promise<void>;
+}
+
+export async function createHarness(env: Record<string, string> = {}): Promise<Harness> {
+  const handle: DatabaseHandle = await createTestDatabase();
+  const dir = await mkdtemp(join(tmpdir(), 'artifact-center-test-'));
+  const config = loadConfig({
+    APP_URL: APP,
+    FILES_DOMAIN: FILES,
+    DATABASE_URL: 'postgres://unused',
+    AUTH_SECRET: 'test-auth-secret-0123456789abcdefghij',
+    CONTENT_TOKEN_SECRET: 'test-content-secret-0123456789abcdefgh',
+    STORAGE: 'local',
+    STORAGE_DIR: dir,
+    RESEND_API_KEY: 're_test',
+    EMAIL_FROM: 'Artifact Center <noreply@example.com>',
+    ADMIN_EMAILS: 'admin@example.com',
+    SIGNUP_ALLOWED_DOMAINS: 'team.example',
+    CRON_SECRET: 'cron-secret',
+    ...env,
+  });
+  const emails: EmailMessage[] = [];
+  let offset = 0;
+  const ctx = createAppContext(config, {
+    db: handle.db,
+    sendEmail: async (message) => {
+      emails.push(message);
+    },
+    now: () => new Date(Date.now() + offset),
+    version: '0.1.0',
+  });
+  const app = createApp(ctx);
+  return {
+    ctx,
+    emails,
+    fetch: async (url, init) => app.request(url, init),
+    advance: (ms) => {
+      offset += ms;
+    },
+    close: async () => {
+      await handle.close();
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+export function cookieFrom(response: Response, name: string): string | null {
+  for (const line of response.headers.getSetCookie()) {
+    const [pair] = line.split(';');
+    const index = pair!.indexOf('=');
+    if (pair!.slice(0, index) === name) return pair!.slice(index + 1);
+  }
+  return null;
+}
+
+/** Signs in through a magic link and returns the session cookie header value. */
+export async function signIn(h: Harness, email: string): Promise<string> {
+  const before = h.emails.length;
+  const start = await h.fetch(`${APP}/api/auth/sign-in/magic-link`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: APP },
+    body: JSON.stringify({ email, callbackURL: '/' }),
+  });
+  if (!start.ok) throw new Error(`magic link request failed: ${start.status} ${await start.text()}`);
+  const message = h.emails[before];
+  if (!message) throw new Error(`no sign-in email was sent to ${email}`);
+  const link = /https?:\/\/\S+magic-link\/verify\S+/.exec(message.text)?.[0];
+  if (!link) throw new Error('no link in the sign-in email');
+  const verified = await h.fetch(link);
+  const token = cookieFrom(verified, 'ac.session_token');
+  if (!token)
+    throw new Error(`sign-in did not set a session cookie (${verified.status} ${verified.headers.get('location')})`);
+  return `ac.session_token=${token}`;
+}
+
+/** Runs the CLI device flow, approving it in the browser session, and returns the bearer token. */
+export async function cliToken(h: Harness, webCookie: string): Promise<string> {
+  const started = await h.fetch(`${APP}/api/v1/cli/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ hostname: 'test-host', clientVersion: '0.1.0' }),
+  });
+  const { deviceCode, userCode } = (await started.json()) as { deviceCode: string; userCode: string };
+  const web = { cookie: webCookie, origin: APP };
+  const claim = await h.fetch(`${APP}/api/auth/device?user_code=${userCode}`, { headers: web });
+  if (!claim.ok) throw new Error(`device claim failed: ${claim.status} ${await claim.text()}`);
+  const approve = await h.fetch(`${APP}/api/auth/device/approve`, {
+    method: 'POST',
+    headers: { ...web, 'content-type': 'application/json' },
+    body: JSON.stringify({ userCode }),
+  });
+  if (!approve.ok) throw new Error(`device approve failed: ${approve.status} ${await approve.text()}`);
+  const poll = await h.fetch(`${APP}/api/v1/cli/login/poll`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ deviceCode }),
+  });
+  const body = (await poll.json()) as { token?: string };
+  if (!body.token) throw new Error(`device poll did not return a token: ${JSON.stringify(body)}`);
+  return body.token;
+}
+
+export const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
+
+export interface PublishOptions {
+  kind?: 'site' | 'file';
+  artifactId?: string;
+  title?: string;
+  explicitTitle?: boolean;
+  visibility?: 'private' | 'link';
+  shares?: string[];
+  routing?: 'static' | 'spa';
+  allowSecrets?: boolean;
+  force?: boolean;
+}
+
+export interface PublishOutcome {
+  status: number;
+  body: any;
+  uploadId?: string;
+}
+
+/** Publishes files the way the CLI does: create the upload, upload what the plan asks for, complete. */
+export async function publish(
+  h: Harness,
+  token: string,
+  files: Record<string, string | Buffer>,
+  options: PublishOptions = {},
+): Promise<PublishOutcome> {
+  const auth = { authorization: `Bearer ${token}` };
+  const manifest = Object.entries(files).map(([path, content]) => {
+    const data = Buffer.from(content);
+    return { path, size: data.length, sha256: sha256(data) };
+  });
+  const created = await h.fetch(`${APP}/api/v1/uploads`, {
+    method: 'POST',
+    headers: { ...auth, 'content-type': 'application/json' },
+    body: JSON.stringify({ kind: options.kind ?? 'site', files: manifest, ...options }),
+  });
+  const plan = (await created.json()) as Record<string, any>;
+  if (!created.ok || !plan.uploadId) return { status: created.status, body: plan };
+  const bySha = new Map(Object.values(files).map((content) => [sha256(Buffer.from(content)), Buffer.from(content)]));
+  for (const item of plan.plan as any[]) {
+    const put = await h.fetch(item.url, {
+      method: 'PUT',
+      headers: { ...item.headers, ...(item.authenticate ? auth : {}) },
+      body: bySha.get(item.sha256),
+    });
+    if (!put.ok) return { status: put.status, body: (await put.json()) as unknown };
+  }
+  const completed = await h.fetch(`${APP}/api/v1/uploads/${plan.uploadId}/complete`, { method: 'POST', headers: auth });
+  return {
+    status: completed.status,
+    body: (await completed.json()) as Record<string, any>,
+    uploadId: plan.uploadId as string,
+  };
+}
+
+export function contentUrl(id: string, path = '/', version?: number): string {
+  return `http://${version ? `${id}-v${version}` : id}.${FILES}${path}`;
+}
+
+export const navigate = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' };
+
+/** Opens a private artifact the way a browser does, following the platform's redirects. Returns the content cookie. */
+export async function openPrivate(
+  h: Harness,
+  webCookie: string,
+  id: string,
+  version?: number,
+): Promise<string | Response> {
+  const first = await h.fetch(contentUrl(id, '/', version), { headers: navigate });
+  if (first.status !== 302) return first;
+  const open = await h.fetch(first.headers.get('location')!, { headers: { cookie: webCookie } });
+  if (open.status !== 302) return open;
+  const auth = await h.fetch(open.headers.get('location')!, { headers: navigate });
+  const cookie = cookieFrom(auth, '__Host-ac_content');
+  if (!cookie) return auth;
+  return `__Host-ac_content=${cookie}`;
+}
