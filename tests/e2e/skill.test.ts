@@ -71,6 +71,11 @@ describe('skill distribution', () => {
       url: '/skill/artifact-center.tar.gz',
     });
     expect(index.skills[0].description).toMatch(/^Publish a built static site/);
+    // Agent Skills descriptions are at most 1024 characters; the short name is described.
+    expect(index.skills[0].description.length).toBeLessThanOrEqual(1024);
+    expect(index.skills[0].description).toContain('"center" here means Artifact Center');
+    // The front matter value is unquoted YAML: a ": " or a leading quote or bracket would make agents fail to load it.
+    expect(index.skills[0].description).not.toMatch(/: |^['"[{]/);
     const archive = Buffer.from(await (await fetch(`${base}/skill/artifact-center.tar.gz`)).arrayBuffer());
     expect(index.skills[0].digest).toBe(`sha256:${createHash('sha256').update(archive).digest('hex')}`);
     const archivePath = join(work, 'a.tar.gz');
