@@ -1,0 +1,67 @@
+# Configuration
+
+Artifact Center reads its configuration from environment variables once at startup. If anything required is missing or invalid, it refuses to start and lists every problem.
+
+## Required
+
+| Variable | Description |
+| --- | --- |
+| `APP_URL` | Origin of the web app and API, e.g. `https://hub.example.com`. No path. Must use https (http only for `localhost`). |
+| `FILES_DOMAIN` | The content domain, e.g. `example-content.com`. Each artifact is served from `<id>.FILES_DOMAIN`. It must be a **separate registrable domain**, not the platform domain or a subdomain of it. See [Why two domains](#why-two-domains). |
+| `DATABASE_URL` | Postgres connection string (Postgres 15 or later). |
+| `AUTH_SECRET` | Random secret (32+ characters) for sessions. |
+| `CONTENT_TOKEN_SECRET` | A different random secret (32+ characters) that signs access to private artifacts. |
+| `STORAGE` | `s3` or `local`. |
+| `ADMIN_EMAILS` | Comma-separated administrator emails. They can manage the sign-up allowlist, people, and take artifacts down. |
+
+Generate secrets with `openssl rand -base64 48`.
+
+## Storage
+
+| Variable | Description |
+| --- | --- |
+| `S3_ENDPOINT` | S3 API endpoint. Cloudflare R2: `https://<account id>.r2.cloudflarestorage.com`. Leave empty for AWS S3. |
+| `S3_REGION` | `auto` for R2; your bucket's region for AWS. |
+| `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Bucket and credentials. Give the key read and write access to this bucket only. |
+| `S3_FORCE_PATH_STYLE` | `true` for MinIO and other stores that need path-style URLs. |
+| `STORAGE_DIR` | Directory for `STORAGE=local`. |
+
+The bucket must be private. Clients upload directly to it with presigned URLs that carry a signed SHA-256 checksum, and large media files are downloaded from it with short-lived presigned URLs. For the latter, allow `GET` and `HEAD` from `https://*.FILES_DOMAIN` in the bucket's CORS rules so that pages can `fetch` them.
+
+## Sign-in
+
+Configure at least one method.
+
+| Variable | Description |
+| --- | --- |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | A GitHub OAuth app. Callback URL: `APP_URL/api/auth/callback/github`. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | A Google OAuth client. Callback URL: `APP_URL/api/auth/callback/google`. |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_NAME` | Any OpenID Connect provider (Okta, Keycloak, Authentik, Entra ID…). Callback URL: `APP_URL/api/auth/oauth2/callback/oidc`. `OIDC_NAME` is the button label. |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Email sign-in links through [Resend](https://resend.com). `EMAIL_FROM` is like `Artifact Center <noreply@mail.example.com>`. |
+
+Only verified email addresses can sign in.
+
+## Who can use the instance
+
+| Variable | Description |
+| --- | --- |
+| `SIGNUP_ALLOWED_DOMAINS` | Comma-separated domains whose people can sign in and publish, e.g. `example.com`. |
+| `SIGNUP_ALLOWED_EMAILS` | Comma-separated individual emails. |
+
+Administrators can add more in the web app. People who are not allowlisted can still sign in when someone shared an artifact with their email address, but they can only view what was shared with them.
+
+## Limits and operations
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MAX_FILE_MB` | 200 | Largest single file. |
+| `MAX_ARTIFACT_MB` | 200 | Largest artifact in total. |
+| `MAX_FILES` | 2000 | Most files in one artifact. |
+| `USER_STORAGE_LIMIT_MB` | 2048 | Storage per person. |
+| `CRON_SECRET` | — | Required on Vercel: the hourly cleanup endpoint checks it. |
+| `PORT`, `HOST` | 8787, 0.0.0.0 | Docker and Node.js only. |
+| `MIGRATE_ON_START` | true | Docker and Node.js only: apply database migrations at startup. |
+
+## Why two domains
+
+Artifacts are arbitrary HTML and JavaScript written by your users' agents. Each one is served from its own origin (`<id>.FILES_DOMAIN`), so pages cannot read each other or your sessions, and they keep working storage, workers and downloads. If the content domain were a subdomain of the platform's domain, artifacts would be same-site with the platform and could set cookies on it. Use a separate registrable domain, for example `example.com` for the platform and `example-content.com` for content.

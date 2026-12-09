@@ -1,0 +1,39 @@
+# Artifact Center with Postgres and files on a local volume.
+# 1. Copy .env.example to .env and fill it in (domains, secrets, a sign-in method, ADMIN_EMAILS).
+# 2. Put a reverse proxy with HTTPS in front of port 8787 for both domains (see docs/deploy-docker.md).
+# 3. docker compose up -d
+services:
+  app:
+    image: ghcr.io/freejolan/artifact-center:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://artifact:artifact@postgres:5432/artifact
+      STORAGE: local
+      STORAGE_DIR: /data/blobs
+    volumes:
+      - artifacts:/data
+    ports:
+      - "127.0.0.1:8787:8787"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: artifact
+      POSTGRES_PASSWORD: artifact
+      POSTGRES_DB: artifact
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U artifact"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  artifacts:
+  postgres:

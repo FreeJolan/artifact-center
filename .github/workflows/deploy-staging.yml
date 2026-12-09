@@ -1,0 +1,52 @@
+name: Deploy staging
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to staging
+    # Only the main repository has the staging environment; forks skip this.
+    if: github.repository == 'FreeJolan/artifact-center' && vars.DEPLOY_STAGING == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: staging
+      url: https://staging.artifact-center.space
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Migrate the database and build
+        run: pnpm build:vercel
+        env:
+          MIGRATE: "1"
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ARTIFACT_CENTER_VERSION: ${{ github.sha }}
+      - name: Deploy
+        run: npx --yes vercel@68.7.0 deploy --prebuilt --prod --token "$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      - name: Check the deployment
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fsS https://staging.artifact-center.space/healthz | grep -q "$GITHUB_SHA"; then exit 0; fi
+            sleep 3
+          done
+          echo "staging does not report this commit" >&2; exit 1
