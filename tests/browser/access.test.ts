@@ -2,7 +2,7 @@
 // narrowing access takes effect immediately for people already looking at an artifact.
 import type { Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type BrowserServer, startBrowserServer } from './server';
+import { type BrowserServer, ENGINE, startBrowserServer } from './server';
 
 let s: BrowserServer;
 beforeAll(async () => {
@@ -82,5 +82,22 @@ describe('narrowing access', () => {
     await visitor.reload();
     expect(await markerIn(visitor, false)).toBeNull();
     await context.close();
+  });
+});
+
+describe('browsers that refuse the content cookie inside the viewer', () => {
+  // A real refusal: Firefox set to block third-party cookies, as Safari 18.5 to 26.1 and WebKit on Linux do for
+  // partitioned cookies. (Playwright cannot intercept the redirect that sets the cookie, so it cannot fake one.)
+  it.skipIf(ENGINE !== 'firefox')('offer the artifact in a new tab, where it opens', async () => {
+    const id = await s.publish(page('fallback'));
+    const strict = await s.launch({ firefoxUserPrefs: { 'network.cookie.cookieBehavior': 1 } });
+    const context = await s.context('owner@team.example', strict);
+    const viewer = await context.newPage();
+    await viewer.goto(`${s.appUrl}/v/${id}`);
+    const button = viewer.frameLocator('iframe.viewer-frame').locator('a', { hasText: 'Open in new tab' });
+    await button.waitFor({ timeout: 15_000 });
+    const [tab] = await Promise.all([context.waitForEvent('page'), button.click()]);
+    expect(await markerIn(tab, false)).toBe('fallback');
+    await strict.close();
   });
 });

@@ -50,26 +50,22 @@ jobs:
 
   browser:
     name: Browser tests (${{ matrix.browser }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+        include:
+          - browser: chromium
+            os: ubuntu-latest
+          - browser: firefox
+            os: ubuntu-latest
+          # WebKit on macOS is the closest to Safari: WebKit on Linux refuses partitioned cookies in frames of another
+          # site, so private artifacts would always take the open-in-a-new-tab path there.
+          - browser: webkit
+            os: macos-latest
+    # The tests start an embedded Postgres (tests/setup/postgres.ts): service containers only run on Linux.
     env:
-      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       BROWSER: ${{ matrix.browser }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

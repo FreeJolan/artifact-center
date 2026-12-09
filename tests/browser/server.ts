@@ -13,7 +13,15 @@ import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
-import { type Browser, type BrowserContext, type BrowserType, chromium, firefox, webkit } from 'playwright';
+import {
+  type Browser,
+  type BrowserContext,
+  type BrowserType,
+  chromium,
+  firefox,
+  type LaunchOptions,
+  webkit,
+} from 'playwright';
 import {
   cliToken,
   createHarness,
@@ -39,8 +47,10 @@ export interface BrowserServer {
   token: string;
   publish: (files: Record<string, string | Buffer>, options?: PublishOptions) => Promise<string>;
   contentUrl: (id: string, path?: string, version?: number) => string;
-  /** A new browser context, signed in as `email` when given. */
-  context: (email?: string) => Promise<BrowserContext>;
+  /** A new browser context, signed in as `email` when given, in `browser` (the suite's browser by default). */
+  context: (email?: string, browser?: Browser) => Promise<BrowserContext>;
+  /** Launches another browser of the suite's engine, set up for the test domains. */
+  launch: (options?: LaunchOptions) => Promise<Browser>;
   close: () => Promise<void>;
 }
 
@@ -54,9 +64,7 @@ function certificate(): { key: Buffer; cert: Buffer } {
       'req',
       '-x509',
       '-newkey',
-      'ec',
-      '-pkeyopt',
-      'ec_paramgen_curve:prime256v1',
+      'rsa:2048',
       '-nodes',
       '-days',
       '2',
@@ -155,12 +163,15 @@ export async function startBrowserServer(env: Record<string, string> = {}): Prom
 
   const proxySettings = { server: `http://127.0.0.1:${proxy.port}` };
   // Chromium refuses service workers over an untrusted certificate unless certificate errors are ignored entirely.
-  const browser = await ENGINES[ENGINE].launch({
-    proxy: proxySettings,
-    args: ENGINE === 'chromium' ? ['--ignore-certificate-errors'] : [],
-  });
-  const newContext = async (email?: string) => {
-    const context = await browser.newContext({ ignoreHTTPSErrors: true, proxy: proxySettings, locale: 'en-US' });
+  const launch = (options: LaunchOptions = {}) =>
+    ENGINES[ENGINE].launch({
+      ...options,
+      proxy: proxySettings,
+      args: [...(options.args ?? []), ...(ENGINE === 'chromium' ? ['--ignore-certificate-errors'] : [])],
+    });
+  const browser = await launch();
+  const newContext = async (email?: string, inBrowser: Browser = browser) => {
+    const context = await inBrowser.newContext({ ignoreHTTPSErrors: true, proxy: proxySettings, locale: 'en-US' });
     if (email) {
       const session = await signIn(h, email);
       const index = session.indexOf('=');
@@ -195,6 +206,7 @@ export async function startBrowserServer(env: Record<string, string> = {}): Prom
     },
     contentUrl: (id, path = '/', version) => `https://${version ? `${id}-v${version}` : id}.${CONTENT_DOMAIN}${path}`,
     context: newContext,
+    launch,
     close: async () => {
       await browser.close();
       await proxy.close();
