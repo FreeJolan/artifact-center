@@ -1,14 +1,13 @@
-// Entry point for Vercel's Node.js runtime (Build Output API). Static files under public/ are served by the CDN on
-// every host, before requests reach this function.
+// Entry point of the Vercel function (bundled by scripts/build-vercel.mjs): the whole app as a Node.js request handler.
 import { createDatabase } from '@artifact-center/db';
-import { handle } from '@hono/node-server/vercel';
+import { getRequestListener } from '@hono/node-server';
 import { attachDatabasePool } from '@vercel/functions';
 import { createApp, createAppContext } from './app';
 import { loadConfig } from './config';
 
 const config = loadConfig();
 const database = createDatabase(config.databaseUrl, { max: 5 });
-// Lets Fluid compute close idle pool clients before an instance is suspended.
+// Lets Vercel close idle connections before a suspended function instance is frozen.
 attachDatabasePool(database.pool);
 
-export default handle(createApp(createAppContext(config, { db: database.db })));
+export default getRequestListener(createApp(createAppContext(config, { db: database.db })).fetch);
