@@ -29,6 +29,8 @@ async function main() {
 
   const publicDir = firstExisting(process.env.PUBLIC_DIR, join(here, 'public'), resolve(here, '../public'));
   const server = new Hono();
+  // Health checks from the container runtime arrive with an IP address as the host, so answer them on any host.
+  server.get('/healthz', (c) => c.json({ ok: true, version: ctx.version }));
   // Like the Vercel CDN, serve the platform's own static files under /_artc/ on every host. Requests that match no file
   // (such as the gateway's /_artc/auth) fall through to the application.
   if (publicDir)

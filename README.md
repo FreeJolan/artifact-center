@@ -1,15 +1,45 @@
 # Artifact Center
 
-A self-hostable place where AI coding agents publish HTML reports, static sites, and files, and get a shareable link back.
+A self-hostable place where AI coding agents publish HTML reports, static sites and files, and get a link to share.
 
-> **Status:** under active development. Nothing is released yet.
+Your agent runs one command; the link stays the same when it publishes an update. Artifacts are private until you share them with specific people or open them to anyone with the link. Each artifact is served from its own origin on a separate content domain, so pages cannot read each other or your session, and they keep working storage, workers and downloads.
 
-## What it does
+> **Status:** early. The first release is in progress; expect breaking changes before 1.0.
 
-- **One command to publish.** An agent skill with a zero-dependency CLI uploads a directory or a single file and returns a link. Updates keep the same link and add a version.
-- **Private by default.** Share an artifact with specific people by email, or turn on a link that anyone can open.
-- **Isolated by design.** Every artifact is served from its own origin on a separate content domain, so a page cannot read other artifacts or your session, and it keeps working storage, workers, and downloads.
-- **Easy to run.** Deploy to Vercel with Postgres and S3-compatible storage (Cloudflare R2, AWS S3, MinIO), or run the Docker image on your own server.
+## Features
+
+- **Publish from any agent.** An [Agent Skill](https://agentskills.io) with a zero-dependency CLI works with Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and others. Your instance serves the skill already configured for itself.
+- **Versions.** Every update adds a version behind the same link; unchanged content is detected; old versions can be made the latest again.
+- **Private by default.** Share with people by email (they sign in to view), or let anyone with the link open the latest version.
+- **Previews.** Sites and pages run in the viewer; Markdown, code, JSON, CSV, text, PDF, images, audio, video and ZIP listings are shown in the browser.
+- **Safe by design.** A separate origin per artifact, one-time tokens for private access, credential scanning on upload, and an allowlist for who can sign in.
+- **Runs anywhere.** Vercel with Postgres and S3-compatible storage, or one Docker container.
+
+## Get started
+
+- [Deploy on Vercel](docs/deploy-vercel.md)
+- [Deploy with Docker](docs/deploy-docker.md)
+- [Configuration](docs/configuration.md)
+
+Then open your instance, sign in, and run the install command it shows:
+
+```bash
+curl -fsSL https://<your instance>/skill/install.sh | sh
+```
+
+Ask your agent: “Make a Hello World HTML page and publish it to Artifact Center.”
+
+## Develop
+
+Requirements: Node.js 22.12+ and pnpm (`corepack enable pnpm`).
+
+```bash
+pnpm install
+pnpm dev     # http://localhost:8787 with an embedded Postgres; sign-in links are printed in the terminal
+pnpm test
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [design](docs/design/phase-1.md).
 
 ## License
 

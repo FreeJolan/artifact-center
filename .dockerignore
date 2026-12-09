@@ -1,0 +1,13 @@
+node_modules
+**/node_modules
+dist
+.vercel
+.data
+.git
+coverage
+test-results
+playwright-report
+apps/server/public/_artc/vendor
+*.log
+.env
+.env.*
