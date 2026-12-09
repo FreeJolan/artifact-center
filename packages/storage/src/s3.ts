@@ -26,7 +26,7 @@ export interface S3Config {
   bucket: string;
   accessKeyId: string;
   secretAccessKey: string;
-  /** Path-style URLs (`endpoint/bucket/key`), needed by MinIO. R2 and S3 work either way. */
+  /** Path-style URLs (`endpoint/bucket/key`), needed by most self-hosted stores. R2 and S3 work either way. */
   forcePathStyle?: boolean;
 }
 
@@ -40,7 +40,7 @@ function isNotFound(error: unknown): boolean {
 }
 
 /**
- * S3-compatible object storage (Cloudflare R2, AWS S3, MinIO). Uploads go straight from the client to the bucket with
+ * S3-compatible object storage (Cloudflare R2, AWS S3, self-hosted stores such as RustFS). Uploads go straight from the client to the bucket with
  * a presigned PUT that carries a signed `x-amz-checksum-sha256` header, so the bucket rejects a body that does not
  * match the manifest.
  */

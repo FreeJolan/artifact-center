@@ -91,7 +91,7 @@ tests/                    integration, end-to-end, and browser tests (Playwright
 | Server framework | Hono | pinned to `^4.13` | Hono 5 was released on 2026-12-08 and the Vercel docs do not cover it yet. Stay on 4 for now. |
 | Database | Postgres; Drizzle ORM + `pg` pool | drizzle-orm 0.45.4, pg 8.23.1 | On Vercel, use `attachDatabasePool` from `@vercel/functions`. Outside Vercel it does nothing, so Docker runs the same code. Supports interactive transactions. |
 | Auth | Better Auth + `@better-auth/drizzle-adapter` + `@better-auth/api-key` | 1.7.30 | Plugins: `deviceAuthorization`, `bearer`, `genericOAuth`, `magicLink` |
-| Object storage | S3 API (`@aws-sdk/client-s3`, `s3-request-presigner`) | 3.1187.0 | R2, AWS S3, MinIO. There is also a local-disk implementation. |
+| Object storage | S3 API (`@aws-sdk/client-s3`, `s3-request-presigner`) | 3.1187.0 | R2, AWS S3, and self-hosted S3-compatible stores such as RustFS. There is also a local-disk implementation. |
 | Email | Resend (optional) | — | Without it, magic links are off. |
 | Web app | Native ES modules | — | Rich preview uses marked + DOMPurify + highlight.js, bundled into one lazy-loaded module. |
 | Tests | node:test or Vitest; Playwright | — | Integration tests run against a real Postgres. |
@@ -723,7 +723,7 @@ A Deploy button sets up the project with prompts for the environment variables a
 - **Image:** `node:22-alpine`. The entry point is `apps/server/dist/node.js`. One process serves both domains and the static files.
 - **`compose.yaml` has two profiles:**
   - `local`: the app and Postgres, with files on a local volume.
-  - `s3`: the app connects to an external Postgres and S3-compatible storage (MinIO, R2, S3).
+  - `s3`: the app connects to an external Postgres and S3-compatible storage (R2, S3, RustFS, Garage…).
 - **Reverse proxy.** A Caddy example is included. The wildcard certificate needs the DNS challenge, which needs a Caddy build with a DNS plugin such as `caddy-dns/cloudflare`. Do not issue one certificate per subdomain. Let's Encrypt has weekly issuance limits, and every artifact ID would appear in Certificate Transparency logs.
 - **Rate limits.** In-memory counters in the app only work for a single instance. With more than one instance, rate-limit at the reverse proxy.
 - **Deployments without a wildcard domain** are not supported in phase 1. The docs say so. A later "single-domain mode" could serve artifacts under paths on one domain, with a strict sandbox.
@@ -741,7 +741,7 @@ A Deploy button sets up the project with prompts for the environment variables a
 |---|---|---|
 | Unit | Every rule in `core`: manifest, path resolution, hostname parsing, content token, secret scan, MIME, routing detection, injection point | Plain unit tests |
 | Integration | Every repository function in the data layer, including concurrent update conflicts, repeated upload completion, and one-time bootstrap tokens | Against a real Postgres (a container in CI). An in-memory fake misses real database behaviour such as transactions, constraints and conditional updates. |
-| End-to-end | The full flow with the real CLI: sign-in, publish, update, unchanged, conflict, rollback, delete and restore, purge, sharing, allowlist, viewer role, tokens, secret rejection, quota | The server runs once with local disk and once with MinIO, with fake OIDC |
+| End-to-end | The full flow with the real CLI: sign-in, publish, update, unchanged, conflict, rollback, delete and restore, purge, sharing, allowlist, viewer role, tokens, secret rejection, quota | The server runs with local disk; the storage contract and a publish-and-serve test also run against Cloudflare R2 and against RustFS (MinIO no longer publishes binaries or images); OIDC against a mock provider |
 | Browser: isolation | Malicious-artifact suite: read a sibling private artifact with fetch, iframe, `<script>` and `<img>`; set a cookie with the same name; navigate the viewer page's top window; register a service worker; send write requests to the platform. Every attempt must fail. | Playwright on Chromium, Firefox and WebKit (a CI job per engine). An HTTPS server on two test domains, `artifact-center.test` and `*.artifact-center-content.test`, with a self-signed certificate; a small proxy in the test process sends the browser's connections for those names to the server. Browsers refuse service workers on an untrusted certificate, so the service-worker case runs on Chromium launched with `--ignore-certificate-errors`; the gateway test covers the refusal itself. |
 | Browser: capabilities | One sample artifact per capability: localStorage, IndexedDB, module Worker, canvas export, `<a download>`, an embedded third-party page, root-relative assets, spa routing. Each must work embedded in the viewer page and opened directly. | Same |
 | Browser: private access | Both flows (viewer page iframe and direct open); handling of expired cookies; immediate loss of access after access narrows | Same |
