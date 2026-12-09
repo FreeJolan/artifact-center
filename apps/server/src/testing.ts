@@ -22,6 +22,8 @@ export interface Harness {
   emails: EmailMessage[];
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
   advance: (ms: number) => void;
+  /** Waits for the work deferred after responses (emails, webhooks). */
+  settle: () => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -48,6 +50,7 @@ export async function createHarness(
   });
   const emails: EmailMessage[] = [];
   let offset = 0;
+  const deferred: Promise<unknown>[] = [];
   const ctx = createAppContext(config, {
     db: handle.db,
     sendEmail: async (message) => {
@@ -56,6 +59,9 @@ export async function createHarness(
     now: () => new Date(Date.now() + offset),
     version: '0.1.0',
     skillRoot: overrides.skillRoot ?? null,
+    defer: (task) => {
+      deferred.push(task.catch((error) => console.error('[background]', error)));
+    },
   });
   const app = createApp(ctx);
   return {
@@ -66,6 +72,9 @@ export async function createHarness(
     fetch: async (url, init) => app.request(url, init),
     advance: (ms) => {
       offset += ms;
+    },
+    settle: async () => {
+      while (deferred.length) await Promise.all(deferred.splice(0));
     },
     close: async () => {
       await handle.close();
@@ -92,7 +101,8 @@ export async function signIn(h: Harness, email: string): Promise<string> {
     body: JSON.stringify({ email, callbackURL: '/' }),
   });
   if (!start.ok) throw new Error(`magic link request failed: ${start.status} ${await start.text()}`);
-  const message = h.emails[before];
+  // Other emails (notifications) may arrive at the same time: take the sign-in link sent to this address.
+  const message = h.emails.slice(before).find((m) => m.to === email.toLowerCase() && /magic-link\/verify/.test(m.text));
   if (!message) throw new Error(`no sign-in email was sent to ${email}`);
   const link = /https?:\/\/\S+magic-link\/verify\S+/.exec(message.text)?.[0];
   if (!link) throw new Error('no link in the sign-in email');

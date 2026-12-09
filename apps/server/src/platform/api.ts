@@ -5,6 +5,7 @@ import {
   artifacts,
   blobs,
   cliLogins,
+  comments,
   contentBootstraps,
   deviceCode as deviceCodeTable,
   session as sessionTable,
@@ -15,7 +16,7 @@ import {
 } from '@artifact-center/db';
 import { APIError } from 'better-auth/api';
 import { and, desc, eq, ilike, inArray, isNull, lt, or, sql, sum } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { CLI_CLIENT_ID } from '../auth/auth';
 import {
   checkSameOrigin,
@@ -41,6 +42,19 @@ import {
 } from '../services/artifacts';
 import { createThread, deleteComment, listOpenThreads, listThreads, reply, updateComment } from '../services/comments';
 import { createLink, deleteOldLinks, listLinks, revokeLink } from '../services/links';
+import {
+  getSettings,
+  getWebhook,
+  listNotifications,
+  markRead,
+  notify,
+  runNotificationDigest,
+  setWebhook,
+  testWebhook,
+  threadWatchers,
+  unreadCount,
+  updateSettings,
+} from '../services/notifications';
 import { preview } from '../services/preview';
 import { completeUpload, createUpload, hashToken, putBlob } from '../services/publish';
 import {
@@ -54,6 +68,7 @@ import {
   removeMember,
   renameTeam,
   revokeInvite,
+  teamBySlug,
 } from '../services/teams';
 
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
@@ -347,7 +362,14 @@ export function createApi(ctx: AppContext) {
 
   api.post('/artifacts/:id/comments', async (c) => {
     const principal = await requirePrincipal(ctx, c);
-    const { comment } = await createThread(ctx, principal, c.req.param('id'), await readJson(c));
+    const { artifact, comment } = await createThread(ctx, principal, c.req.param('id'), await readJson(c));
+    await notify(ctx, {
+      kind: 'comment.created',
+      actor: principal.user,
+      artifact,
+      comment: { id: comment.id, body: comment.body, quote: comment.anchor?.exact },
+      userIds: await threadWatchers(ctx, artifact),
+    });
     return c.json({ ok: true, id: comment.id });
   });
 
@@ -358,7 +380,19 @@ export function createApi(ctx: AppContext) {
 
   api.post('/comments/:id/replies', async (c) => {
     const principal = await requirePrincipal(ctx, c);
-    const { comment } = await reply(ctx, principal, c.req.param('id'), await readJson(c));
+    const { artifact, root, comment } = await reply(ctx, principal, c.req.param('id'), await readJson(c));
+    // Everyone who wrote in the thread, and the owner.
+    const authors = await ctx.db
+      .selectDistinct({ id: comments.authorId })
+      .from(comments)
+      .where(or(eq(comments.id, root.id), eq(comments.parentId, root.id)));
+    await notify(ctx, {
+      kind: 'comment.replied',
+      actor: principal.user,
+      artifact,
+      comment: { id: comment.id, body: comment.body, quote: root.anchor?.exact },
+      userIds: [...authors.map((row) => row.id), artifact.ownerId],
+    });
     return c.json({ ok: true, id: comment.id });
   });
 
@@ -370,6 +404,83 @@ export function createApi(ctx: AppContext) {
   api.delete('/comments/:id', async (c) => {
     const principal = await requirePrincipal(ctx, c);
     return c.json(await deleteComment(ctx, principal, c.req.param('id')));
+  });
+
+  // ---------- Notifications ----------
+  api.get('/notifications', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json({ ok: true, ...(await listNotifications(ctx, principal, c.req.query('before'))) });
+  });
+
+  api.get('/notifications/unread', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json({ ok: true, unread: await unreadCount(ctx, principal) });
+  });
+
+  api.post('/notifications/read', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await markRead(ctx, principal, await readJson(c)));
+  });
+
+  api.get('/settings/notifications', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json({ ok: true, ...(await getSettings(ctx, principal)) });
+  });
+
+  api.put('/settings/notifications', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json({ ok: true, ...(await updateSettings(ctx, principal, await readJson(c))) });
+  });
+
+  api.post('/settings/notifications/test', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json(await testWebhook(ctx, principal, 'user', principal.user.id));
+  });
+
+  // A team's webhook: admins set it in the web app.
+  const teamAdmin = async (c: Context<Env>) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    const team = (await getTeam(ctx, principal, c.req.param('slug') ?? '')) as { role: string; slug: string };
+    if (team.role !== 'admin') {
+      throw new AppError(403, 'TEAM_ADMIN_ONLY', {
+        en: 'Only team admins can do this.',
+        zh: '只有团队管理员能这样做。',
+      });
+    }
+    const row = await teamBySlug(ctx, team.slug);
+    return { principal, teamId: row!.id };
+  };
+
+  api.get('/teams/:slug/webhook', async (c) => {
+    const { teamId } = await teamAdmin(c);
+    const hook = await getWebhook(ctx, 'team', teamId);
+    return c.json({
+      ok: true,
+      webhook: hook
+        ? {
+            url: hook.url,
+            format: hook.format,
+            hasSecret: Boolean(hook.secret),
+            lastStatus: hook.lastStatus,
+            lastAt: hook.lastAt,
+          }
+        : null,
+    });
+  });
+
+  api.put('/teams/:slug/webhook', async (c) => {
+    const { teamId } = await teamAdmin(c);
+    const body = await readJson(c);
+    return c.json({ ok: true, ...(await setWebhook(ctx, 'team', teamId, body.url === null ? null : body)) });
+  });
+
+  api.post('/teams/:slug/webhook/test', async (c) => {
+    const { principal, teamId } = await teamAdmin(c);
+    return c.json(await testWebhook(ctx, principal, 'team', teamId));
   });
 
   // ---------- Teams ----------
@@ -406,7 +517,17 @@ export function createApi(ctx: AppContext) {
   api.post('/teams/:slug/members', async (c) => {
     const principal = await requirePrincipal(ctx, c);
     webOnly(principal);
-    return c.json({ ok: true, ...(await inviteMembers(ctx, principal, c.req.param('slug'), await readJson(c))) });
+    const result = await inviteMembers(ctx, principal, c.req.param('slug'), await readJson(c));
+    const team = await teamBySlug(ctx, c.req.param('slug'));
+    if (team && (result.added.length || result.invited.length)) {
+      await notify(ctx, {
+        kind: 'team.invited',
+        actor: principal.user,
+        team: { id: team.id, slug: team.slug, name: team.name },
+        emails: [...result.added, ...result.invited],
+      });
+    }
+    return c.json({ ok: true, ...result });
   });
 
   api.patch('/teams/:slug/members/:userId', async (c) => {
@@ -761,7 +882,8 @@ export async function runHourlyCleanup(ctx: AppContext) {
   await ctx.db.delete(deviceCodeTable).where(lt(deviceCodeTable.expiresAt, now));
   await ctx.db.delete(verification).where(lt(verification.expiresAt, now));
   const links = await deleteOldLinks(ctx);
-  return { uploads: removedUploads, objects, bootstraps: bootstraps.length, cliLogins: logins.length, links };
+  const digest = await runNotificationDigest(ctx);
+  return { uploads: removedUploads, objects, bootstraps: bootstraps.length, cliLogins: logins.length, links, digest };
 }
 
 export function cronRoutes(ctx: AppContext) {

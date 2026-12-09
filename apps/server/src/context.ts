@@ -16,4 +16,6 @@ export interface AppContext {
   version: string;
   /** Directory with the built skill (install.sh, artifact-center/), or null when it was not built. */
   skillRoot: string | null;
+  /** Runs work after the response (emails, webhooks). Failures are logged, never thrown at the request. */
+  defer: (task: Promise<unknown>) => void;
 }

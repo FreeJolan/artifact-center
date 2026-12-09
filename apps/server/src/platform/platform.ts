@@ -16,6 +16,7 @@ const WEB_PATHS = [
   '/shared',
   '/teams',
   '/teams/*',
+  '/inbox',
   '/settings',
   '/settings/*',
   '/admin',

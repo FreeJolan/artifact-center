@@ -20,6 +20,7 @@ export interface ContextOverrides {
   now?: () => Date;
   version?: string;
   skillRoot?: string | null;
+  defer?: (task: Promise<unknown>) => void;
 }
 
 export function createStore(config: Config): BlobStore {
@@ -58,6 +59,11 @@ export function createAppContext(
     now: overrides.now ?? (() => new Date()),
     version: overrides.version ?? VERSION,
     skillRoot: overrides.skillRoot !== undefined ? overrides.skillRoot : defaultSkillRoot(),
+    defer:
+      overrides.defer ??
+      ((task) => {
+        task.catch((error) => console.error('[background]', error));
+      }),
     close,
   };
 }

@@ -131,7 +131,7 @@ The script holds no credentials and calls no API. Everything the artifact sends 
 | `comment.replied`: an answer in a thread | everyone who wrote in the thread, and the owner |
 | `team.invited`: you were added to a team | the person added |
 
-Nobody is told about their own actions.
+Nobody is told about their own actions, or about an artifact they can no longer read (checked when the notification is made and again when the email goes out).
 
 ### 4.2 Channels
 
@@ -146,8 +146,8 @@ Nobody is told about their own actions.
    - Emails are in the recipient's language when they have chosen one, otherwise both.
 3. **Webhook**, one per person and one per team (set by a team admin).
    - The body is JSON (`event`, `artifact`, `comment`, `actor`, `url`), signed with HMAC-SHA256 in `X-Artifact-Center-Signature`, with a timestamp header.
-   - Formats for Slack and Feishu/Lark incoming webhooks turn the event into a plain-text message.
-   - SSRF guards: https only, default port, no IP literals; names resolved by the server and private, loopback, link-local and metadata addresses refused, with the checked address pinned; no redirects; 5-second timeout; 64 KiB response cap.
+   - Formats for Slack and Feishu/Lark incoming webhooks turn the event into a plain-text message. What people wrote (names, titles, comments) is escaped so it cannot mention a channel or add links.
+   - SSRF guards: https only, default port, no IP literals; names resolved by the server and private, loopback, link-local and metadata addresses refused, with the checked address pinned; IPv6 forms that carry an IPv4 address are judged by it; no redirects; 5 seconds in all for lookup, connection and answer; 64 KiB response cap. Each webhook is called on its own, so a slow one does not delay the others.
    - Delivery is not retried. The last status is shown in settings, with a "Send a test" button.
 
 Email and webhook delivery run after the response (`waitUntil` on Vercel, in the background on Node.js).

@@ -134,10 +134,47 @@ export function header(active) {
       ),
       nav,
       h('div', { class: 'topbar-spacer' }),
+      user ? bell(active) : null,
       user
         ? accountMenu(user)
         : h('a', { class: 'button button-primary button-small', href: signInUrl() }, t('nav.signIn')),
     ),
+  );
+}
+
+// The inbox bell: the unread count, refreshed on navigation (at most every 10 seconds), every minute, when the tab
+// comes back, and right after the inbox changes it.
+const unreadBadge = h('span', { class: 'count-badge', hidden: true });
+let unreadTimer = 0;
+let unreadAt = 0;
+export async function refreshUnread() {
+  if (!state.me?.user) return;
+  unreadAt = Date.now();
+  try {
+    const { unread } = await api('/notifications/unread');
+    unreadBadge.textContent = unread > 99 ? '99+' : String(unread);
+    unreadBadge.hidden = unread === 0;
+  } catch {
+    // Not important enough to report.
+  }
+}
+function bell(active) {
+  if (!unreadTimer) {
+    unreadTimer = setInterval(refreshUnread, 60_000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') refreshUnread();
+    });
+  }
+  if (Date.now() - unreadAt > 10_000) refreshUnread();
+  return routeLink(
+    '/inbox',
+    {
+      class: `icon-button bell${active === 'inbox' ? ' is-active' : ''}`,
+      'aria-label': t('nav.inbox'),
+      title: t('nav.inbox'),
+    },
+    icon('bell'),
+    unreadBadge,
   );
 }
 
@@ -151,6 +188,7 @@ const ROUTES = [
   [/^\/$/, () => import('./pages/home.js').then((m) => m.homePage('mine'))],
   [/^\/shared$/, () => import('./pages/home.js').then((m) => m.homePage('shared'))],
   [/^\/teams$/, () => import('./pages/teams.js').then((m) => m.teamsPage())],
+  [/^\/inbox$/, () => import('./pages/inbox.js').then((m) => m.inboxPage())],
   [/^\/teams\/([a-z0-9-]{3,32})$/, (slug) => import('./pages/home.js').then((m) => m.homePage('team', slug))],
   [
     /^\/teams\/([a-z0-9-]{3,32})\/settings$/,

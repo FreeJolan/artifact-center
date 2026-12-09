@@ -42,6 +42,8 @@ export interface Config {
   contentCookieTtl: number;
   /** Bytes of small files kept in memory per server instance (0 turns the cache off). */
   blobCacheBytes: number;
+  /** Webhooks may post to http and private addresses (internal services). */
+  allowPrivateWebhooks: boolean;
 }
 
 export class ConfigError extends Error {
@@ -222,5 +224,6 @@ export function loadConfig(env: Env = process.env): Config {
     userStorageLimitBytes,
     contentCookieTtl: 4 * 60 * 60,
     blobCacheBytes: Math.max(0, blobCacheMb) * MiB,
+    allowPrivateWebhooks: env.WEBHOOK_ALLOW_PRIVATE_NETWORKS === 'true',
   };
 }

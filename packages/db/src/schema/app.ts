@@ -1,5 +1,16 @@
 import type { ArtifactKind, RoutingMode } from '@artifact-center/core';
-import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
+import {
+  bigint,
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
 import { user } from './auth';
 
 export type Visibility = 'private' | 'link';
@@ -167,6 +178,72 @@ export const comments = pgTable(
     index('comments_parent_idx').on(t.parentId),
     index('comments_author_idx').on(t.authorId, t.createdAt),
   ],
+);
+
+export type NotificationKind = 'share.added' | 'comment.created' | 'comment.replied' | 'team.invited';
+
+/**
+ * What people are told about. `user_id` is set for people with an account (the inbox); `email` alone records an email
+ * to an address without one (sharing, team invitations), which also limits how many such emails someone can cause.
+ */
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+    email: text('email'),
+    kind: text('kind').$type<NotificationKind>().notNull(),
+    artifactId: text('artifact_id').references(() => artifacts.id, { onDelete: 'cascade' }),
+    commentId: text('comment_id'),
+    teamId: text('team_id').references(() => teams.id, { onDelete: 'cascade' }),
+    actorId: text('actor_id').references(() => user.id, { onDelete: 'set null' }),
+    /** What the message shows, as it was when it happened: titles, names, an excerpt. */
+    data: jsonb('data').$type<Record<string, string | number | null>>().notNull(),
+    createdAt: createdAt(),
+    readAt: timestamp('read_at', { withTimezone: true }),
+    /** Set when the recipient wants an email and it has not been sent yet. */
+    emailPending: boolean('email_pending').notNull().default(false),
+    emailedAt: timestamp('emailed_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('notifications_user_idx').on(t.userId, t.createdAt.desc()),
+    index('notifications_actor_idx').on(t.actorId, t.createdAt),
+    index('notifications_pending_idx').on(t.emailPending, t.createdAt),
+  ],
+);
+
+export interface EmailPreferences {
+  'share.added': boolean;
+  'comment.created': boolean;
+  'comment.replied': boolean;
+  'team.invited': boolean;
+}
+
+export const notificationSettings = pgTable('notification_settings', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  email: jsonb('email').$type<Partial<EmailPreferences>>().notNull().default({}),
+  lastEmailAt: timestamp('last_email_at', { withTimezone: true }),
+});
+
+export type WebhookFormat = 'json' | 'slack' | 'feishu';
+
+/** One webhook per person and one per team. */
+export const webhooks = pgTable(
+  'webhooks',
+  {
+    id: text('id').primaryKey(),
+    ownerKind: text('owner_kind').$type<'user' | 'team'>().notNull(),
+    ownerId: text('owner_id').notNull(),
+    url: text('url').notNull(),
+    format: text('format').$type<WebhookFormat>().notNull().default('json'),
+    secret: text('secret'),
+    lastStatus: text('last_status'),
+    lastAt: timestamp('last_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('webhooks_owner_idx').on(t.ownerKind, t.ownerId)],
 );
 
 export const versions = pgTable(

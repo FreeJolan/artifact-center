@@ -1706,3 +1706,70 @@ pre {
 ::highlight(artc-comment-active) {
   background-color: rgb(245 158 11 / 0.6);
 }
+
+/* Notifications */
+.bell {
+  position: relative;
+}
+.bell.is-active {
+  background: var(--sunken);
+  color: var(--fg);
+}
+.bell .count-badge {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+}
+.inbox {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.inbox-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--line);
+  color: inherit;
+  text-decoration: none;
+}
+.inbox-item:hover {
+  background: var(--sunken);
+}
+.inbox-item.is-unread .inbox-text {
+  font-weight: 600;
+}
+.inbox-item.is-unread .inbox-icon {
+  color: var(--accent);
+}
+.inbox-main {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.inbox-text,
+.inbox-excerpt {
+  overflow-wrap: anywhere;
+}
+.inbox-excerpt {
+  font-size: 13px;
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.webhook {
+  display: grid;
+  gap: 8px;
+}
+.check-row input {
+  accent-color: var(--accent);
+}
+.inbox li:last-child .inbox-item {
+  border-bottom: 0;
+}
