@@ -137,11 +137,12 @@ export async function loadOwned(ctx: AppContext, id: string, userId: string, opt
   return checkUsable(artifact, options);
 }
 
-export function artifactLinks(ctx: AppContext, artifactId: string, version: number) {
+/** Links to an artifact; with `lang`, to that language line (its own host, and the viewer page showing it). */
+export function artifactLinks(ctx: AppContext, artifactId: string, version: number, lang: string | null = null) {
   const { appUrl, scheme, filesDomain } = ctx.config;
   return {
-    viewUrl: `${appUrl}/v/${artifactId}`,
-    url: `${contentOrigin(scheme, filesDomain, artifactId, null)}/`,
+    viewUrl: `${appUrl}/v/${artifactId}${lang ? `?lang=${lang}` : ''}`,
+    url: `${contentOrigin(scheme, filesDomain, artifactId, null, lang)}/`,
     versionUrl: `${contentOrigin(scheme, filesDomain, artifactId, version)}/`,
   };
 }

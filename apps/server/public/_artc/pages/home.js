@@ -871,6 +871,43 @@ async function openDetail(id, panel, { onChange, onClose }) {
         .catch(() => fill(viewsBody, h('p', { class: 'muted' }, t('views.unavailable'))));
     }
 
+    // The latest of the main line, or of a language line.
+    const isLatest = (version) =>
+      version.number === artifact.latestVersion ||
+      (artifact.languages ?? []).some((entry) => entry.latestVersion === version.number);
+    const languagesSection = artifact.languages?.length
+      ? h(
+          'div',
+          { class: 'section' },
+          h('h3', { class: 'section-title' }, t('detail.languages')),
+          h(
+            'ul',
+            { class: 'views-list' },
+            h(
+              'li',
+              {},
+              h('span', { class: 'views-who' }, artifact.lang ?? t('viewer.mainLanguage')),
+              h('span', { class: 'row-meta' }, `v${artifact.latestVersion}`),
+              h('a', { class: 'button button-plain button-small', href: artifact.viewUrl }, t('detail.open')),
+            ),
+            artifact.languages.map((entry) =>
+              h(
+                'li',
+                {},
+                h(
+                  'span',
+                  { class: 'views-who' },
+                  entry.lang,
+                  entry.title ? h('span', { class: 'muted' }, entry.title) : null,
+                ),
+                h('span', { class: 'row-meta' }, `v${entry.latestVersion}`),
+                h('a', { class: 'button button-plain button-small', href: entry.viewUrl }, t('detail.open')),
+              ),
+            ),
+          ),
+          manage ? h('p', { class: 'hint' }, t('detail.languagesHint')) : null,
+        )
+      : null;
     const versions = h(
       'div',
       { class: 'section' },
@@ -889,6 +926,7 @@ async function openDetail(id, panel, { onChange, onClose }) {
               h('time', { datetime: version.createdAt }, formatDateTime(version.createdAt)),
               ` · ${t('detail.files', { count: version.fileCount })} · ${formatBytes(version.totalBytes)}`,
               version.restoredFrom ? ` · ${t('detail.restoredFrom', { number: version.restoredFrom })}` : '',
+              version.lang ? ` · ${version.lang}` : '',
             ),
             h(
               'span',
@@ -904,12 +942,8 @@ async function openDetail(id, panel, { onChange, onClose }) {
                 },
                 icon('copy'),
               ),
-              version.number === artifact.latestVersion || deleted || !manage
-                ? h(
-                    'span',
-                    { class: 'chip chip-quiet' },
-                    version.number === artifact.latestVersion ? t('detail.latest') : '',
-                  )
+              isLatest(version) || deleted || !manage
+                ? h('span', { class: 'chip chip-quiet' }, isLatest(version) ? t('detail.latest') : '')
                 : h(
                     'button',
                     {
@@ -1073,6 +1107,7 @@ async function openDetail(id, panel, { onChange, onClose }) {
       manage ? shares : null,
       linksSection,
       viewsSection,
+      languagesSection,
       manage && !deleted
         ? h(
             'label',

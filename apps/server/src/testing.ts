@@ -162,6 +162,7 @@ export interface PublishOptions {
   team?: string;
   description?: string;
   tags?: string[] | string;
+  lang?: string;
 }
 
 export interface PublishOutcome {

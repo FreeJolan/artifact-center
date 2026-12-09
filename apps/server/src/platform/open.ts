@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { contentOrigin, sameOriginPath } from '@artifact-center/core';
+import { contentOrigin, normalizeLang, sameOriginPath } from '@artifact-center/core';
 import { contentBootstraps, user as userTable } from '@artifact-center/db';
 import { eq } from 'drizzle-orm';
 import type { Context } from 'hono';
@@ -26,6 +26,8 @@ export async function openArtifact(ctx: AppContext, c: Context<Env>, mode: 'open
   const locale = c.get('locale');
   const id = c.req.param('id') ?? '';
   const version = parseVersion(c.req.query('v'));
+  // A language line opens on its own host (only for the latest; a version host shows that version whatever its language).
+  const lang = version === null ? normalizeLang(c.req.query('lang')) : null;
   const path = sameOriginPath(c.req.query('path'));
   const html = (status: number, body: string) =>
     c.html(body, status as 200, {
@@ -47,7 +49,7 @@ export async function openArtifact(ctx: AppContext, c: Context<Env>, mode: 'open
         mode === 'embed'
           ? {
               label: { en: 'Open in new tab', zh: '新标签页打开' },
-              href: `${ctx.config.appUrl}/open/${encodeURIComponent(id)}?path=${encodeURIComponent(path)}${version ? `&v=${version}` : ''}`,
+              href: `${ctx.config.appUrl}/open/${encodeURIComponent(id)}?path=${encodeURIComponent(path)}${version ? `&v=${version}` : ''}${lang ? `&lang=${lang}` : ''}`,
               newTab: true,
             }
           : undefined,
@@ -57,7 +59,7 @@ export async function openArtifact(ctx: AppContext, c: Context<Env>, mode: 'open
 
   const principal = await getPrincipal(ctx, c.req.raw.headers);
   if (principal?.via !== 'web') {
-    const next = `/${mode}/${encodeURIComponent(id)}?${new URLSearchParams({ path, ...(version ? { v: String(version) } : {}) })}`;
+    const next = `/${mode}/${encodeURIComponent(id)}?${new URLSearchParams({ path, ...(version ? { v: String(version) } : {}), ...(lang ? { lang } : {}) })}`;
     if (mode === 'open') return c.redirect(`/login?next=${encodeURIComponent(next)}`, 302);
     return html(
       401,
@@ -121,7 +123,7 @@ export async function openArtifact(ctx: AppContext, c: Context<Env>, mode: 'open
     accessEpoch: artifact.accessEpoch,
     expiresAt: new Date(ctx.now().getTime() + BOOTSTRAP_SECONDS * 1000),
   });
-  const origin = contentOrigin(ctx.config.scheme, ctx.config.filesDomain, artifact.id, version);
+  const origin = contentOrigin(ctx.config.scheme, ctx.config.filesDomain, artifact.id, version, lang);
   c.header('Cache-Control', 'no-store');
   c.header('Referrer-Policy', 'no-referrer');
   return c.redirect(`${origin}/_artc/auth?t=${token}&mode=${mode}`, 302);

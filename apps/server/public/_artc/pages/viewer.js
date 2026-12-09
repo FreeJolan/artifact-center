@@ -1,4 +1,4 @@
-import { t } from '../i18n.js';
+import { locale, t } from '../i18n.js';
 import { ApiError, api, copyText, dialog, fill, formatBytes, h, icon, routeLink, showError } from '../lib.js';
 import { render, signInUrl, state } from '../shell.js';
 import { visibilityChip } from './home.js';
@@ -13,9 +13,18 @@ const PATH_SETTLE_MS = 400;
 /** Listeners of the page currently shown; replaced on every mount so they never pile up. */
 let mounted = null;
 
-function contentOrigin(id, version) {
-  const label = version ? `${id}-v${version}` : id;
+function contentOrigin(id, version, lang = null) {
+  const label = version ? `${id}-v${version}` : lang ? `${id}-${lang}` : id;
   return `${location.protocol}//${label}.${state.config.contentDomain}`;
+}
+
+/** A language's name in the reader's language, e.g. "中文" or "Chinese". */
+function languageName(lang) {
+  try {
+    return new Intl.DisplayNames([locale()], { type: 'language' }).of(lang.replace('-hant', '-Hant')) ?? lang;
+  } catch {
+    return lang;
+  }
 }
 
 function samePath(value) {
@@ -71,9 +80,48 @@ export async function viewerPage(id) {
     artifact.versions.some((v) => String(v.number) === requested)
       ? Number(requested)
       : null;
-  const shownVersion = version ?? artifact.latestVersion;
+  // Language lines: `?lang=` picks one; without it, the reader's language when the artifact has it (and its main line is
+  // known to be another language). A pinned version shows that version, whatever its language.
+  const languages = artifact.languages ?? [];
+  const requestedLang = params.get('lang');
+  const pickLang = () => {
+    if (version || languages.length === 0) return null;
+    const known = (code) => languages.some((entry) => entry.lang === code);
+    if (requestedLang) return known(requestedLang) ? requestedLang : null;
+    const reader = locale();
+    return artifact.lang && artifact.lang !== reader && known(reader) ? reader : null;
+  };
+  const lang = pickLang();
+  const line = lang ? languages.find((entry) => entry.lang === lang) : null;
+  const shownVersion = version ?? line?.latestVersion ?? artifact.latestVersion;
   // Each version of a file artifact may hold a different kind of file.
-  const file = version ? (artifact.versions.find((v) => v.number === version)?.file ?? null) : artifact.file;
+  const file = version
+    ? (artifact.versions.find((v) => v.number === version)?.file ?? null)
+    : line
+      ? line.file
+      : artifact.file;
+  const languageSelect =
+    languages.length > 0
+      ? h(
+          'select',
+          {
+            class: 'select select-small',
+            'aria-label': t('viewer.language'),
+            onchange: (event) => {
+              setQuery({ lang: event.target.value || null, v: null, path: null });
+              viewerPage(id);
+            },
+          },
+          h(
+            'option',
+            { value: artifact.lang ?? '', selected: !lang },
+            artifact.lang ? languageName(artifact.lang) : t('viewer.mainLanguage'),
+          ),
+          languages.map((entry) =>
+            h('option', { value: entry.lang, selected: entry.lang === lang }, languageName(entry.lang)),
+          ),
+        )
+      : null;
 
   const setQuery = (changes) => {
     const query = new URLSearchParams(location.search);
@@ -109,7 +157,11 @@ export async function viewerPage(id) {
         )
       : h('span', { class: 'chip chip-quiet' }, `v${shownVersion}`);
 
-  const directUrl = version ? artifact.versions.find((v) => v.number === version)?.versionUrl : artifact.url;
+  const directUrl = version
+    ? artifact.versions.find((v) => v.number === version)?.versionUrl
+    : line
+      ? line.url
+      : artifact.url;
   // Comments need a sign-in; the button shows the number of open threads.
   const commentCount = h('span', { class: 'count-badge', hidden: true });
   let comments = null;
@@ -140,10 +192,11 @@ export async function viewerPage(id) {
     h(
       'div',
       { class: 'viewer-title' },
-      h('h1', {}, artifact.title),
+      h('h1', {}, line?.title ?? artifact.title),
       artifact.owner?.name ? h('span', { class: 'muted viewer-owner' }, artifact.owner.name) : null,
     ),
     visibilityChip(artifact),
+    languageSelect,
     versionSelect,
     h(
       'div',
@@ -211,7 +264,7 @@ export async function viewerPage(id) {
   if (kind === 'site' || FRAME_KINDS.has(kind)) {
     let settle = 0;
     signal.addEventListener('abort', () => clearTimeout(settle));
-    const frame = mountFrame(stage, artifact, version, kind, kind === 'site' ? path : '/', signal, {
+    const frame = mountFrame(stage, artifact, version, lang, kind, kind === 'site' ? path : '/', signal, {
       onNavigate: (newPath) => {
         livePath = samePath(newPath);
         // Pages may change their address many times a second (scroll spies, maps); browsers throttle history
@@ -236,7 +289,7 @@ export async function viewerPage(id) {
     try {
       const { renderPreview } = await import('../preview.js');
       const data = await api(
-        `/artifacts/${id}/preview?mode=${kind === 'zip' ? 'zip' : 'text'}${version ? `&v=${version}` : ''}`,
+        `/artifacts/${id}/preview?mode=${kind === 'zip' ? 'zip' : 'text'}${version ? `&v=${version}` : ''}${lang ? `&lang=${lang}` : ''}`,
       );
       if (signal.aborted) return;
       fill(stage, await renderPreview(data.kind ?? kind, data, downloadUrl(directUrl)));
@@ -324,11 +377,12 @@ function saveDownload(name, blob) {
  * Embeds the artifact from its own origin. Public latest versions load directly; everything else goes through the
  * platform's /embed page, which checks access and hands the content host a one-time token.
  */
-function mountFrame(stage, artifact, version, kind, path, signal, { onNavigate, onMessage }) {
-  const origin = contentOrigin(artifact.id, version);
+function mountFrame(stage, artifact, version, lang, kind, path, signal, { onNavigate, onMessage }) {
+  const origin = contentOrigin(artifact.id, version, lang);
   const isPublic = artifact.visibility === 'link' && version === null;
   const query = new URLSearchParams({ path });
   if (version) query.set('v', String(version));
+  if (lang) query.set('lang', lang);
   const src = isPublic ? `${origin}${path}` : `/embed/${artifact.id}?${query}`;
   const frame = document.createElement('iframe');
   frame.className = 'viewer-frame';

@@ -185,6 +185,19 @@ describe('CLI', () => {
     expect(seen).toMatchObject({ ok: true, days: 30, views: 0 });
   });
 
+  it('publishes a version in another language at the same link', async () => {
+    const main = await ac(['deploy', 'notes.md', '--lang', 'en', '--title', 'Notes']);
+    expect(main).toMatchObject({ ok: true, version: 1 });
+    const zh = await ac(['deploy', 'notes.md', '--update', main.viewUrl, '--lang', 'zh-Hant', '--title', '筆記']);
+    expect(zh).toMatchObject({ ok: true, lang: 'zh-hant', title: '筆記', unchanged: false });
+    expect(zh.viewUrl).toContain('?lang=zh-hant');
+    const info = await ac(['info', main.viewUrl]);
+    expect(info.artifact.languages).toEqual([expect.objectContaining({ lang: 'zh-hant', latestVersion: 2 })]);
+    expect((await ac(['deploy', 'notes.md', '--update', main.viewUrl, '--lang', 'klingon'])).error.code).toBe(
+      'INVALID_LANG',
+    );
+  });
+
   it('lists, inspects, deletes, restores and purges', async () => {
     const listed = await ac(['list']);
     expect(listed.artifacts.length).toBeGreaterThanOrEqual(3);

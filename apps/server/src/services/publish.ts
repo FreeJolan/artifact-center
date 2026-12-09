@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   AppError,
+  ARTIFACT_LANGUAGES,
   type ArtifactKind,
   computeContentHash,
   contentTypeFor,
@@ -13,6 +14,7 @@ import {
   newArtifactId,
   newUploadId,
   normalizeDescription,
+  normalizeLang,
   normalizeManifest,
   normalizeTags,
   normalizeTitle,
@@ -20,6 +22,7 @@ import {
   UPLOAD_ID_RE,
 } from '@artifact-center/core';
 import {
+  artifactLanguages,
   artifactShares,
   artifacts,
   blobs,
@@ -116,6 +119,29 @@ function parseShares(value: unknown): string[] | null {
   return emails;
 }
 
+function parseLang(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  const lang = normalizeLang(value);
+  if (!lang) {
+    throw bad(
+      'INVALID_LANG',
+      `lang must be one of ${ARTIFACT_LANGUAGES.join(', ')}.`,
+      `lang 必须是 ${ARTIFACT_LANGUAGES.join('、')} 之一。`,
+    );
+  }
+  return lang;
+}
+
+/** A language line of an artifact, or null. */
+export async function languageLine(ctx: AppContext | { db: Tx }, artifactId: string, lang: string) {
+  const [row] = await ctx.db
+    .select()
+    .from(artifactLanguages)
+    .where(and(eq(artifactLanguages.artifactId, artifactId), eq(artifactLanguages.lang, lang)))
+    .limit(1);
+  return row ?? null;
+}
+
 export function parseUploadRequest(
   ctx: AppContext,
   body: Record<string, unknown>,
@@ -155,6 +181,7 @@ export function parseUploadRequest(
     artifactId,
     force: body.force === true,
     team: (body.team as string | undefined) ?? null,
+    lang: parseLang(body.lang),
     description:
       body.description === undefined || body.description === null ? null : normalizeDescription(body.description),
     tags: body.tags === undefined || body.tags === null ? null : normalizeTags(body.tags),
@@ -176,11 +203,12 @@ async function ownedBlobs(ctx: AppContext, userId: string, shas: string[]): Prom
   return new Map(rows.map((row) => [row.sha256, row.size]));
 }
 
-async function latestContentHash(ctx: AppContext, artifact: ArtifactRow): Promise<string | null> {
+async function contentHashOf(ctx: AppContext, artifactId: string, version: number | null): Promise<string | null> {
+  if (version === null) return null;
   const [row] = await ctx.db
     .select({ contentHash: versions.contentHash })
     .from(versions)
-    .where(and(eq(versions.artifactId, artifact.id), eq(versions.number, artifact.latestVersion)))
+    .where(and(eq(versions.artifactId, artifactId), eq(versions.number, version)))
     .limit(1);
   return row?.contentHash ?? null;
 }
@@ -227,16 +255,18 @@ function resultOf(
   version: number,
   shares: string[],
   extras: { unchanged: boolean; uploaded: { files: number; bytes: number }; warnings: PublishWarning[] },
+  line: { lang: string; title: string | null } | null = null,
 ): PublishResult {
   return {
     ok: true,
     artifactId: artifact.id,
     version,
-    title: artifact.title,
+    ...(line ? { lang: line.lang } : {}),
+    title: line?.title ?? artifact.title,
     description: artifact.description,
     tags: artifact.tags,
     kind: artifact.kind,
-    ...artifactLinks(ctx, artifact.id, version),
+    ...artifactLinks(ctx, artifact.id, version, line?.lang ?? null),
     visibility: artifact.visibility,
     shares,
     access: describeAccess(artifact.visibility, shares),
@@ -250,8 +280,9 @@ async function buildResult(
   artifact: ArtifactRow,
   version: number,
   extras: { unchanged: boolean; uploaded: { files: number; bytes: number }; warnings: PublishWarning[] },
+  line: { lang: string; title: string | null } | null = null,
 ): Promise<PublishResult> {
-  return resultOf(ctx, artifact, version, await listShares(ctx, artifact.id), extras);
+  return resultOf(ctx, artifact, version, await listShares(ctx, artifact.id), extras, line);
 }
 
 class AlreadyCompleted extends Error {}
@@ -269,6 +300,7 @@ export async function createUpload(
   const request = parseUploadRequest(ctx, body);
   const contentHash = computeContentHash(request.kind, request.files);
   let artifact: ArtifactRow | null = null;
+  let lineRow: Awaited<ReturnType<typeof languageLine>> = null;
 
   if (request.artifactId) {
     artifact = await loadManaged(ctx, request.artifactId, principal);
@@ -285,7 +317,29 @@ export async function createUpload(
     }
     // Validate access changes up front so nothing is uploaded for a request that will fail.
     const access = await narrowAccess(ctx, artifact, request);
-    if ((await latestContentHash(ctx, artifact)) === contentHash) {
+    // A language other than the main one goes to its own line of versions.
+    request.line = request.lang && request.lang !== artifact.lang ? request.lang : null;
+    lineRow = request.line ? await languageLine(ctx, artifact.id, request.line) : null;
+    const latestOfLine = request.line ? (lineRow?.latestVersion ?? null) : artifact.latestVersion;
+    if ((await contentHashOf(ctx, artifact.id, latestOfLine)) === contentHash) {
+      if (request.line) {
+        // The title given is the language's own.
+        artifact = await applyMetadata(ctx, artifact, { ...request, explicitTitle: false }, access);
+        if (request.explicitTitle && request.title) {
+          await ctx.db
+            .update(artifactLanguages)
+            .set({ title: normalizeTitle(request.title, artifact.title), updatedAt: ctx.now() })
+            .where(and(eq(artifactLanguages.artifactId, artifact.id), eq(artifactLanguages.lang, request.line)));
+          lineRow = await languageLine(ctx, artifact.id, request.line);
+        }
+        return buildResult(
+          ctx,
+          artifact,
+          latestOfLine!,
+          { unchanged: true, uploaded: { files: 0, bytes: 0 }, warnings: [] },
+          { lang: request.line, title: lineRow?.title ?? null },
+        );
+      }
       artifact = await applyMetadata(ctx, artifact, request, access);
       return buildResult(ctx, artifact, artifact.latestVersion, {
         unchanged: true,
@@ -367,7 +421,12 @@ export async function createUpload(
     userId: principal.user.id,
     artifactId: artifact?.id ?? null,
     teamId: space.kind === 'team' ? space.id : null,
-    baseVersion: request.force ? null : (artifact?.latestVersion ?? null),
+    // The version the update builds on: the main line's latest, or the language line's (0 when it starts one).
+    baseVersion: request.force
+      ? null
+      : request.line
+        ? (lineRow?.latestVersion ?? 0)
+        : (artifact?.latestVersion ?? null),
     request: stored,
     pending,
     expiresAt,
@@ -644,6 +703,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
     }
 
     let version: number;
+    let lineInfo: { lang: string; title: string | null } | null = null;
     if (!artifact) {
       const visibility = request.visibility ?? 'private';
       let created: ArtifactRow | undefined;
@@ -658,6 +718,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
             title: defaultTitle(request.kind, request.files, request.title),
             description: request.description ?? '',
             tags: request.tags ?? [],
+            lang: request.lang ?? null,
             visibility,
             routing: request.routing ?? 'static',
             latestVersion: 1,
@@ -677,6 +738,67 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
           .insert(artifactShares)
           .values(request.shares.map((email) => ({ artifactId: created!.id, email, createdBy: principal.user.id })));
       }
+    } else if (request.line) {
+      // A version in a language line: the main line and its title stay as they are.
+      const access = await narrowAccess(ctx, artifact, request);
+      if (access.removed.length > 0) {
+        await tx
+          .delete(artifactShares)
+          .where(and(eq(artifactShares.artifactId, artifact.id), inArray(artifactShares.email, access.removed)));
+      }
+      const [current] = await tx
+        .select()
+        .from(artifactLanguages)
+        .where(and(eq(artifactLanguages.artifactId, artifact.id), eq(artifactLanguages.lang, request.line)))
+        .for('update');
+      if (upload.baseVersion !== null && (current?.latestVersion ?? 0) !== upload.baseVersion) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          {
+            en: 'Someone published a newer version in this language while this upload was running. Publish again, or add --force to replace it.',
+            zh: '上传期间有人发布了这个语言更新的版本。请重新发布，或者加 --force 覆盖。',
+          },
+          { latestVersion: current?.latestVersion ?? null, lang: request.line },
+        );
+      }
+      const [updated] = await tx
+        .update(artifacts)
+        .set({
+          versionSeq: sql`${artifacts.versionSeq} + 1`,
+          storageBytes: sql`${artifacts.storageBytes} + ${addedBytes}`,
+          description: request.description ?? artifact.description,
+          tags: request.tags ?? artifact.tags,
+          routing: request.routing ?? artifact.routing,
+          visibility: access.visibility,
+          accessEpoch: access.narrowed ? sql`${artifacts.accessEpoch} + 1` : sql`${artifacts.accessEpoch}`,
+          updatedAt: now,
+        })
+        .where(and(eq(artifacts.id, artifact.id), isNull(artifacts.deletedAt), isNull(artifacts.blockedAt)))
+        .returning();
+      if (!updated)
+        throw new AppError(409, 'ARTIFACT_DELETED', { en: 'This artifact was deleted.', zh: '这个产物已经删除。' });
+      artifact = updated;
+      version = updated.versionSeq;
+      const lineTitle =
+        request.explicitTitle && request.title
+          ? normalizeTitle(request.title, artifact.title)
+          : (current?.title ?? null);
+      await tx
+        .insert(artifactLanguages)
+        .values({
+          artifactId: artifact.id,
+          lang: request.line,
+          latestVersion: version,
+          title: lineTitle,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [artifactLanguages.artifactId, artifactLanguages.lang],
+          set: { latestVersion: version, title: lineTitle, updatedAt: now },
+        });
+      lineInfo = { lang: request.line, title: lineTitle };
     } else {
       const access = await narrowAccess(ctx, artifact, request);
       if (access.removed.length > 0) {
@@ -733,6 +855,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       createdBy: principal.user.id,
       createdAt: now,
       secretsAllowed: request.allowSecrets,
+      lang: request.line ?? null,
     });
     await insertVersionFiles(tx, artifact.id, version, request.files);
     const shares = await tx
@@ -746,6 +869,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       version,
       shares.map((row) => row.email),
       { unchanged: false, uploaded: { files: Object.keys(upload.pending).length, bytes: uploadedBytes }, warnings },
+      lineInfo,
     );
     await tx
       .update(uploads)

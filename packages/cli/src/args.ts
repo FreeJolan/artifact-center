@@ -25,6 +25,7 @@ const VALUE_FLAGS = new Set([
   '--tags',
   '--tag',
   '--search',
+  '--lang',
 ]);
 const BOOLEAN_FLAGS = new Set([
   '--link',

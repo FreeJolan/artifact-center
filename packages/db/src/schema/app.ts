@@ -99,6 +99,8 @@ export const artifacts = pgTable(
     lastViewedAt: timestamp('last_viewed_at', { withTimezone: true }),
     /** Never moved to the trash by a cleanup policy. */
     keep: boolean('keep').notNull().default(false),
+    /** The language of the main line of versions, when the publisher said; other languages are in artifact_languages. */
+    lang: text('lang'),
   },
   (t) => [
     index('artifacts_owner_updated_idx').on(t.ownerId, t.updatedAt.desc()),
@@ -311,8 +313,29 @@ export const versions = pgTable(
     secretsAllowed: boolean('secrets_allowed').notNull().default(false),
     /** For rollbacks: the version this one copies. */
     restoredFrom: integer('restored_from'),
+    /** The language line the version belongs to; null for the main line. */
+    lang: text('lang'),
   },
   (t) => [primaryKey({ columns: [t.artifactId, t.number] })],
+);
+
+/**
+ * Language lines of an artifact (design "later", section 2): each has its own latest version (numbers are shared with
+ * the main line) and may have its own title.
+ */
+export const artifactLanguages = pgTable(
+  'artifact_languages',
+  {
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    lang: text('lang').notNull(),
+    latestVersion: integer('latest_version').notNull(),
+    title: text('title'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.artifactId, t.lang] })],
 );
 
 export const versionFiles = pgTable(
@@ -373,6 +396,10 @@ export interface UploadRequest {
   description?: string | null;
   /** Null: keep the artifact's current tags. */
   tags?: string[] | null;
+  /** The language the publisher named: on a new artifact, its main language; on an update, the line to add to. */
+  lang?: string | null;
+  /** For updates: the language line the version goes to (null for the main line). */
+  line?: string | null;
   /** For a new artifact: the ID of the team space it is published to. */
   teamId?: string | null;
 }

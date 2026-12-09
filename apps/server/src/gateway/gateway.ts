@@ -20,7 +20,7 @@ import { hostOf, requestIp } from '../lib/http';
 import type { ArtifactRow } from '../services/access';
 import { loadArtifact } from '../services/access';
 import { LINK_PRINCIPAL, linkValidUntil, openLink } from '../services/links';
-import { hashToken } from '../services/publish';
+import { hashToken, languageLine } from '../services/publish';
 import { recordView } from '../services/views';
 import { gatewayPage } from './pages';
 
@@ -290,14 +290,29 @@ export function createGateway(ctx: AppContext) {
         { en: 'This artifact was deleted.', zh: '这个产物已被删除。' },
       );
     }
-    const version = target.version ?? artifact.latestVersion;
-    if (version > artifact.latestVersion) return NOT_FOUND();
+    // Version numbers are shared by every language line, so any number up to the sequence may exist.
+    let version = target.version ?? artifact.latestVersion;
+    if (version > artifact.versionSeq) return NOT_FOUND();
+    if (target.lang && target.lang !== artifact.lang) {
+      const line = await languageLine(ctx, artifact.id, target.lang);
+      if (!line) return NOT_FOUND();
+      version = line.latestVersion;
+    }
 
     const navigation = isNavigation(headers, url.pathname);
     const isPublic = artifact.visibility === 'link' && target.version === null;
     let principal: string | null = null;
     if (!isPublic) {
-      const access = await checkPrivateAccess(ctx, c.req.raw, artifact, target.version, nowSeconds, navigation, url);
+      const access = await checkPrivateAccess(
+        ctx,
+        c.req.raw,
+        artifact,
+        target.version,
+        nowSeconds,
+        navigation,
+        url,
+        target.lang,
+      );
       if (access instanceof Response) return access;
       principal = access.principal;
     }
@@ -381,6 +396,7 @@ async function checkPrivateAccess(
   nowSeconds: number,
   navigation: boolean,
   url: URL,
+  lang: string | null = null,
 ): Promise<Response | { principal: string }> {
   const headers = request.headers;
   const cookie = /(?:^|;\s*)__Host-ac_content=([^;]+)/.exec(headers.get('cookie') ?? '')?.[1];
@@ -416,6 +432,7 @@ async function checkPrivateAccess(
     });
   const query = new URLSearchParams({ path: `${url.pathname}${url.search}` });
   if (version !== null) query.set('v', String(version));
+  if (lang) query.set('lang', lang);
   const page = headers.get('sec-fetch-dest') === 'iframe' ? 'embed' : 'open';
   return redirect(`${ctx.config.appUrl}/${page}/${artifact.id}?${query}`);
 }

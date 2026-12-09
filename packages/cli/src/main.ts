@@ -29,6 +29,8 @@ Commands:
     --title <title>          Set the title (otherwise the page <title> or the file name; kept on updates).
     --description <text>     A short description, shown in the lists (kept on updates unless given).
     --tags <tags>            Comma-separated tags (kept on updates unless given; --tags "" removes them).
+    --lang <code>            The content's language. New artifact: its main language. With --update: adds or updates
+                             that language's version (en, zh, zh-Hant, ja, ko, fr, de, es, pt, ru, it).
     --private                Only you can open it (the default for new artifacts).
     --link                   Anyone with the link can open the latest version (new artifacts only).
     --share <emails>         Also let these people open it after signing in (comma-separated).
