@@ -1,0 +1,14 @@
+{
+  "name": "@artifact-center/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Framework-free rules shared by the server and the CLI.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}
