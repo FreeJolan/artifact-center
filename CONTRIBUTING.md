@@ -13,12 +13,13 @@ pnpm typecheck   # TypeScript in every package
 pnpm test        # Vitest
 ```
 
-The browser tests drive Chromium through Playwright. They need the web app's bundled libraries and the browser:
+The browser tests drive Chromium, Firefox and WebKit through Playwright, against an HTTPS server on two test domains (`artifact-center.test` and `*.artifact-center-content.test`, with a self-signed certificate made by `openssl`). They need the web app's bundled libraries and the browsers:
 
 ```bash
 pnpm --filter @artifact-center/server build
-pnpm exec playwright install chromium
-pnpm test:browser
+pnpm exec playwright install chromium firefox webkit
+pnpm test:browser                    # Chromium
+BROWSER=firefox pnpm test:browser    # or webkit
 ```
 
 `pnpm lint:fix` applies safe formatting and lint fixes.

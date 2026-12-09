@@ -96,10 +96,12 @@ export async function signIn(h: Harness, email: string): Promise<string> {
   const link = /https?:\/\/\S+magic-link\/verify\S+/.exec(message.text)?.[0];
   if (!link) throw new Error('no link in the sign-in email');
   const verified = await h.fetch(link);
-  const token = cookieFrom(verified, 'ac.session_token');
+  // On https the cookie carries the __Secure- prefix.
+  const name = h.appUrl.startsWith('https:') ? '__Secure-ac.session_token' : 'ac.session_token';
+  const token = cookieFrom(verified, name);
   if (!token)
     throw new Error(`sign-in did not set a session cookie (${verified.status} ${verified.headers.get('location')})`);
-  return `ac.session_token=${token}`;
+  return `${name}=${token}`;
 }
 
 /** Runs the CLI device flow, approving it in the browser session, and returns the bearer token. */

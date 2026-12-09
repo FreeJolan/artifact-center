@@ -99,6 +99,8 @@ const en = {
   'viewer.openDirect': 'Open directly',
   'viewer.manage': 'Manage',
   'viewer.download': 'Download',
+  'viewer.download.title': 'Download a file?',
+  'viewer.download.body': 'This page wants to save {name} ({size}).',
   'viewer.noPreview': 'This kind of file has no preview.',
   'viewer.signIn.title': 'Sign in to view',
   'viewer.signIn.body':
@@ -328,6 +330,8 @@ const zh = {
   'viewer.openDirect': '直接打开',
   'viewer.manage': '管理',
   'viewer.download': '下载',
+  'viewer.download.title': '下载文件？',
+  'viewer.download.body': '这个页面想保存 {name}（{size}）。',
   'viewer.noPreview': '这种文件没有预览。',
   'viewer.signIn.title': '登录后查看',
   'viewer.signIn.body': '这个产物是私密的，或者不存在。登录后看看它是否分享给了你。',
