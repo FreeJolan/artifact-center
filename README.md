@@ -4,7 +4,7 @@ A self-hostable place where AI coding agents publish HTML reports, static sites 
 
 Your agent runs one command; the link stays the same when it publishes an update. Artifacts are private until you share them with specific people or open them to anyone with the link. Each artifact is served from its own origin on a separate content domain, so pages cannot read each other or your session, and they keep working storage, workers and downloads.
 
-> **Status:** early. The first release is in progress; expect breaking changes before 1.0.
+> **Status:** early (0.x). Releases may include breaking changes until 1.0; read the [changelog](CHANGELOG.md) before upgrading.
 
 ## Features
 
@@ -18,7 +18,7 @@ Your agent runs one command; the link stays the same when it publishes an update
 ## Get started
 
 - [Deploy on Vercel](docs/deploy-vercel.md)
-- [Deploy with Docker](docs/deploy-docker.md)
+- [Deploy with Docker](docs/deploy-docker.md) (image: `ghcr.io/freejolan/artifact-center`)
 - [Configuration](docs/configuration.md)
 
 Then open your instance, sign in, and run the install command it shows:
