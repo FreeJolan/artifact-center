@@ -1,7 +1,8 @@
 name: PR title
 
 on:
-  pull_request_target:
+  # The check only reads the title, so the read-only token of `pull_request` is enough.
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
