@@ -356,6 +356,14 @@ export async function edit(server: string, args: ParsedArgs): Promise<Json> {
   return authed<Json>(server, auth, 'PATCH', `/api/v1/artifacts/${parseArtifactRef(ref)}`, patch);
 }
 
+/** Views in the last 30 days (people who manage the artifact). */
+export async function views(server: string, args: ParsedArgs): Promise<Json> {
+  const ref = args.positional[1];
+  if (!ref) throw new CliError('INVALID_ARGUMENT', 'Usage: views <link>');
+  const auth = await requireAuth(server, { startSignIn: false });
+  return authed<Json>(server, auth, 'GET', `/api/v1/artifacts/${parseArtifactRef(ref)}/views`);
+}
+
 export async function remove(server: string, args: ParsedArgs): Promise<Json> {
   const ref = args.positional[1];
   if (!ref) throw new CliError('INVALID_ARGUMENT', 'Usage: remove <link> [--purge]');

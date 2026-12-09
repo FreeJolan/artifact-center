@@ -2,6 +2,7 @@ import type { ArtifactKind, RoutingMode } from '@artifact-center/core';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  bigserial,
   boolean,
   index,
   integer,
@@ -94,6 +95,8 @@ export const artifacts = pgTable(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     blockedAt: timestamp('blocked_at', { withTimezone: true }),
     blockedReason: text('blocked_reason'),
+    /** The last recorded view, updated at most once an hour. */
+    lastViewedAt: timestamp('last_viewed_at', { withTimezone: true }),
   },
   (t) => [
     index('artifacts_owner_updated_idx').on(t.ownerId, t.updatedAt.desc()),
@@ -250,6 +253,35 @@ export const webhooks = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('webhooks_owner_idx').on(t.ownerKind, t.ownerId)],
+);
+
+/** How a viewer was let in: owner, team member, share, temporary link, or the public link. */
+export type ViewVia = 'owner' | 'team' | 'share' | 'link' | 'public';
+
+/**
+ * Views of artifacts (design phase 3, section 2). One row per viewer, artifact and 30-minute bucket: `viewer_key` is
+ * `user:<id>`, `link:<id>` or `anon:<daily hash>`, and the unique index drops repeats across server instances.
+ */
+export const accessLog = pgTable(
+  'access_log',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    version: integer('version'),
+    at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+    userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+    linkId: text('link_id'),
+    via: text('via').$type<ViewVia>().notNull(),
+    viewerKey: text('viewer_key').notNull(),
+    bucket: integer('bucket').notNull(),
+  },
+  (t) => [
+    uniqueIndex('access_log_dedup_idx').on(t.artifactId, t.viewerKey, t.bucket),
+    index('access_log_artifact_at_idx').on(t.artifactId, t.at.desc()),
+    index('access_log_at_idx').on(t.at),
+  ],
 );
 
 export const versions = pgTable(

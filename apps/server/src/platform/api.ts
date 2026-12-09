@@ -29,7 +29,7 @@ import {
 } from '../auth/principal';
 import { normalizeEmail, roleForEmail } from '../auth/roles';
 import type { AppContext } from '../context';
-import { type Env, notFoundError, readJson } from '../lib/http';
+import { clientIp, type Env, notFoundError, readJson, requestIp } from '../lib/http';
 import {
   deleteArtifact,
   getArtifactDetail,
@@ -70,18 +70,11 @@ import {
   revokeInvite,
   teamBySlug,
 } from '../services/teams';
+import { pruneAccessLog, viewedInViewer, viewsOf } from '../services/views';
 
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 
-/**
- * The client address shown on the CLI sign-in confirmation page. On Vercel the platform sets X-Real-IP. Behind a
- * reverse proxy, the last X-Forwarded-For entry is the one the proxy added; earlier entries come from the client.
- */
-export function clientIp(headers: Headers, onVercel = Boolean(process.env.VERCEL)): string | null {
-  if (onVercel) return headers.get('x-real-ip');
-  const forwarded = headers.get('x-forwarded-for');
-  return forwarded ? (forwarded.split(',').pop()?.trim() ?? null) : null;
-}
+export { clientIp };
 
 function safeEqual(a: string, b: string): boolean {
   const left = createHash('sha256').update(a).digest();
@@ -356,6 +349,23 @@ export function createApi(ctx: AppContext) {
   });
 
   // ---------- Comments ----------
+  // ---------- Views ----------
+  api.post('/artifacts/:id/viewed', async (c) => {
+    const principal = await getPrincipal(ctx, c.req.raw.headers);
+    const headers = c.req.raw.headers;
+    return c.json(
+      await viewedInViewer(ctx, principal, c.req.param('id'), await readJson(c), {
+        ip: requestIp(c),
+        userAgent: headers.get('user-agent'),
+      }),
+    );
+  });
+
+  api.get('/artifacts/:id/views', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await viewsOf(ctx, principal, c.req.param('id'), c.req.query('days')));
+  });
+
   api.get('/artifacts/:id/comments', async (c) => {
     const principal = await requirePrincipal(ctx, c);
     const status = c.req.query('status') === 'all' ? 'all' : 'open';
@@ -885,7 +895,16 @@ export async function runHourlyCleanup(ctx: AppContext) {
   await ctx.db.delete(verification).where(lt(verification.expiresAt, now));
   const links = await deleteOldLinks(ctx);
   const digest = await runNotificationDigest(ctx);
-  return { uploads: removedUploads, objects, bootstraps: bootstraps.length, cliLogins: logins.length, links, digest };
+  const views = await pruneAccessLog(ctx, started + 150_000);
+  return {
+    uploads: removedUploads,
+    objects,
+    bootstraps: bootstraps.length,
+    cliLogins: logins.length,
+    links,
+    digest,
+    views,
+  };
 }
 
 export function cronRoutes(ctx: AppContext) {

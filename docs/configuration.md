@@ -62,6 +62,7 @@ Administrators can add more in the web app. People who are not allowlisted can s
 | `PORT`, `HOST` | 8787, 0.0.0.0 | Docker and Node.js only. |
 | `MIGRATE_ON_START` | true | Docker and Node.js only: apply database migrations at startup. |
 | `WEBHOOK_ALLOW_PRIVATE_NETWORKS` | false | `true` lets notification webhooks post to http URLs and private addresses, for instances that notify internal services. Leave it off when people you do not trust can set webhooks. |
+| `ACCESS_LOG_DAYS` | 90 | Days the access log keeps who opened which artifact (shown to the people who manage it). No addresses are stored; anonymous visitors are counted with a hash that changes daily. |
 | `BLOB_CACHE_MB` | 64 | Memory per server instance for small files (up to 1 MiB each) served to visitors. Files never change once stored, so the cache needs no invalidation. `0` turns it off. |
 | `DATABASE_URL_UNPOOLED` | — | A direct (unpooled) connection for migrations, when `DATABASE_URL` goes through a pooler. The Neon integration on Vercel sets it. |
 

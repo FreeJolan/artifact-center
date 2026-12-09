@@ -171,6 +171,20 @@ describe('CLI', () => {
     expect((await ac(['reply', thread.id])).error.code).toBe('INVALID_ARGUMENT');
   });
 
+  it('describes and tags artifacts, filters by them, and shows views', async () => {
+    const tagged = await ac(['deploy', 'notes.md', '--description', 'Notes from Monday', '--tags', 'meeting, Q3']);
+    expect(tagged).toMatchObject({ ok: true, description: 'Notes from Monday', tags: ['meeting', 'q3'] });
+    const edited = await ac(['edit', tagged.viewUrl, '--tags', 'meeting,weekly', '--description', 'Weekly notes']);
+    expect(edited.artifact).toMatchObject({ description: 'Weekly notes', tags: ['meeting', 'weekly'] });
+    expect((await ac(['list', '--tag', 'weekly'])).artifacts.map((a: any) => a.id)).toEqual([tagged.artifactId]);
+    expect((await ac(['list', '--search', 'weekly notes'])).artifacts.map((a: any) => a.id)).toEqual([
+      tagged.artifactId,
+    ]);
+    expect((await ac(['edit', tagged.viewUrl])).error.code).toBe('INVALID_ARGUMENT');
+    const seen = await ac(['views', tagged.viewUrl]);
+    expect(seen).toMatchObject({ ok: true, days: 30, views: 0 });
+  });
+
   it('lists, inspects, deletes, restores and purges', async () => {
     const listed = await ac(['list']);
     expect(listed.artifacts.length).toBeGreaterThanOrEqual(3);

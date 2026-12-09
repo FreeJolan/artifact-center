@@ -378,6 +378,95 @@ function emptyState(scope, deleted, team) {
   );
 }
 
+/** A bar for each day: how many views. */
+function viewsChart(perDay) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const peak = Math.max(1, ...perDay.map((day) => day.views));
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${perDay.length * 4} 32`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('class', 'views-chart');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', t('views.chart'));
+  perDay.forEach((day, index) => {
+    const height = day.views === 0 ? 1 : Math.max(3, (day.views / peak) * 32);
+    const bar = document.createElementNS(ns, 'rect');
+    bar.setAttribute('x', String(index * 4 + 0.5));
+    bar.setAttribute('y', String(32 - height));
+    bar.setAttribute('width', '3');
+    bar.setAttribute('height', String(height));
+    bar.setAttribute('class', day.views === 0 ? 'views-bar is-empty' : 'views-bar');
+    const title = document.createElementNS(ns, 'title');
+    title.textContent = t('views.day', { day: day.day, n: day.views });
+    bar.append(title);
+    svg.append(bar);
+  });
+  return svg;
+}
+
+function viewsSummary(stats) {
+  if (stats.views === 0) return h('p', { class: 'muted' }, t('views.none', { days: stats.days }));
+  const shown = stats.people.slice(0, 10);
+  return [
+    h(
+      'div',
+      { class: 'views-totals' },
+      h('span', {}, t('views.views'), ' ', h('strong', {}, String(stats.views))),
+      h('span', {}, t('views.viewers'), ' ', h('strong', {}, String(stats.viewers))),
+      h('span', { class: 'muted' }, t('views.period', { days: stats.days })),
+    ),
+    viewsChart(stats.perDay),
+    shown.length
+      ? h(
+          'ul',
+          { class: 'views-list' },
+          shown.map((person) =>
+            h(
+              'li',
+              {},
+              h('span', { class: 'views-who' }, person.name || person.email),
+              h('span', { class: 'row-meta' }, t('views.count', { n: person.views })),
+              h(
+                'time',
+                { class: 'row-meta', datetime: person.lastAt, title: formatDateTime(person.lastAt) },
+                formatTime(person.lastAt),
+              ),
+            ),
+          ),
+          stats.people.length > shown.length
+            ? h('li', { class: 'muted' }, t('views.more', { n: stats.people.length - shown.length }))
+            : null,
+        )
+      : null,
+    stats.links.length
+      ? h(
+          'ul',
+          { class: 'views-list' },
+          stats.links.map((link) =>
+            h(
+              'li',
+              {},
+              h('span', { class: 'views-who' }, icon('link'), link.label || t('views.link')),
+              h('span', { class: 'row-meta' }, t('views.count', { n: link.views })),
+              h(
+                'time',
+                { class: 'row-meta', datetime: link.lastAt, title: formatDateTime(link.lastAt) },
+                formatTime(link.lastAt),
+              ),
+            ),
+          ),
+        )
+      : null,
+    stats.anonymous.views
+      ? h(
+          'p',
+          { class: 'hint' },
+          t('views.anonymous', { views: stats.anonymous.views, viewers: stats.anonymous.viewers }),
+        )
+      : null,
+  ];
+}
+
 /** The list a tag link filters: the artifact's team space, the shared list, or the personal list. */
 function tagBase(artifact) {
   if (artifact.team) return `/teams/${artifact.team.slug}`;
@@ -769,6 +858,19 @@ async function openDetail(id, panel, { onChange, onClose }) {
           );
     if (linksSection) loadLinks();
 
+    // Views in the last 30 days, for people who manage the artifact.
+    const viewsBody = h('div', { class: 'views' }, h('p', { class: 'muted' }, t('loading')));
+    const viewsSection = manage
+      ? h('div', { class: 'section' }, h('h3', { class: 'section-title' }, t('detail.views')), viewsBody)
+      : null;
+    if (viewsSection) {
+      api(`/artifacts/${id}/views?days=30`)
+        .then((stats) => {
+          if (current()) fill(viewsBody, viewsSummary(stats));
+        })
+        .catch(() => fill(viewsBody, h('p', { class: 'muted' }, t('views.unavailable'))));
+    }
+
     const versions = h(
       'div',
       { class: 'section' },
@@ -963,6 +1065,7 @@ async function openDetail(id, panel, { onChange, onClose }) {
       manage ? visibility : null,
       manage ? shares : null,
       linksSection,
+      viewsSection,
       artifact.canSeeHistory ? versions : null,
       manage ? danger : null,
     );

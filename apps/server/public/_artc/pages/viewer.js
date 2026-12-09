@@ -182,6 +182,8 @@ export async function viewerPage(id) {
   const stage = h('div', { class: 'viewer-stage' });
   const viewerBody = h('div', { class: 'viewer-body' }, stage);
   render('viewer', h('div', { class: 'viewer' }, toolbar, viewerBody));
+  // Counts as a view (the frame below is not counted by the content host).
+  api(`/artifacts/${id}/viewed`, { method: 'POST', body: version ? { version } : {} }).catch(() => {});
   // The page within the artifact that comments attach to (path with its query, and the hash separately).
   let livePath = path;
   const place = () => {

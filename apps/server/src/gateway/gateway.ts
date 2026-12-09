@@ -16,11 +16,12 @@ import { and, eq, gt } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import type { AppContext } from '../context';
-import { hostOf } from '../lib/http';
+import { hostOf, requestIp } from '../lib/http';
 import type { ArtifactRow } from '../services/access';
 import { loadArtifact } from '../services/access';
 import { LINK_PRINCIPAL, linkValidUntil, openLink } from '../services/links';
 import { hashToken } from '../services/publish';
+import { recordView } from '../services/views';
 import { gatewayPage } from './pages';
 
 export const CONTENT_COOKIE = '__Host-ac_content';
@@ -294,9 +295,11 @@ export function createGateway(ctx: AppContext) {
 
     const navigation = isNavigation(headers, url.pathname);
     const isPublic = artifact.visibility === 'link' && target.version === null;
+    let principal: string | null = null;
     if (!isPublic) {
-      const denied = await checkPrivateAccess(ctx, c.req.raw, artifact, target.version, nowSeconds, navigation, url);
-      if (denied) return denied;
+      const access = await checkPrivateAccess(ctx, c.req.raw, artifact, target.version, nowSeconds, navigation, url);
+      if (access instanceof Response) return access;
+      principal = access.principal;
     }
 
     const files = await versionFilesOf(ctx, artifact.id, version);
@@ -321,6 +324,25 @@ export function createGateway(ctx: AppContext) {
     if (resolution.type === 'redirect') return redirect(`${resolution.location}${url.search}`);
 
     const file = files.get(resolution.path)!;
+    // Opening the artifact directly is a view, and so is a script (no browser fetch metadata) fetching a single file or
+    // a page. Frames (the viewer page reports its own), embeds in other sites and subresources are not.
+    const dest = headers.get('sec-fetch-dest');
+    const scripted =
+      !dest &&
+      !headers.get('range') &&
+      (navigation || artifact.kind === 'file' || file.contentType.startsWith('text/html'));
+    if (c.req.method === 'GET' && resolution.status === 200 && (dest === 'document' || scripted)) {
+      recordView(
+        ctx,
+        artifact,
+        target.version,
+        principal?.startsWith(LINK_PRINCIPAL)
+          ? { linkId: principal.slice(LINK_PRINCIPAL.length) }
+          : principal
+            ? { userId: principal }
+            : { ip: requestIp(c), userAgent: headers.get('user-agent') },
+      );
+    }
     return serveFile(ctx, c.req.raw, artifact, target.version, file, resolution.status, isPublic);
   });
 
@@ -359,7 +381,7 @@ async function checkPrivateAccess(
   nowSeconds: number,
   navigation: boolean,
   url: URL,
-): Promise<Response | null> {
+): Promise<Response | { principal: string }> {
   const headers = request.headers;
   const cookie = /(?:^|;\s*)__Host-ac_content=([^;]+)/.exec(headers.get('cookie') ?? '')?.[1];
   const claims = verifyContentToken(cookie, ctx.config.contentTokenSecret, nowSeconds);
@@ -385,7 +407,7 @@ async function checkPrivateAccess(
     if (!navigation && site && site !== 'same-origin') {
       return new Response('Cross-origin requests are not allowed.', { status: 403, headers: baseHeaders() });
     }
-    return null;
+    return { principal: claims!.u };
   }
   if (!navigation)
     return new Response('Sign-in required.', {

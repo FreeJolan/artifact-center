@@ -44,6 +44,8 @@ export interface Config {
   blobCacheBytes: number;
   /** Webhooks may post to http and private addresses (internal services). */
   allowPrivateWebhooks: boolean;
+  /** Days the access log keeps records. */
+  accessLogDays: number;
 }
 
 export class ConfigError extends Error {
@@ -201,6 +203,11 @@ export function loadConfig(env: Env = process.env): Config {
   if (!Number.isInteger(blobCacheMb) || blobCacheMb < 0)
     problems.push('BLOB_CACHE_MB must be a whole number of megabytes (0 turns the cache off).');
 
+  const accessLogDays =
+    env.ACCESS_LOG_DAYS === undefined || env.ACCESS_LOG_DAYS === '' ? 90 : Number(env.ACCESS_LOG_DAYS);
+  if (!Number.isInteger(accessLogDays) || accessLogDays < 1 || accessLogDays > 3650)
+    problems.push('ACCESS_LOG_DAYS must be a whole number of days from 1 to 3650.');
+
   if (problems.length > 0) throw new ConfigError(problems);
 
   return {
@@ -225,5 +232,6 @@ export function loadConfig(env: Env = process.env): Config {
     contentCookieTtl: 4 * 60 * 60,
     blobCacheBytes: Math.max(0, blobCacheMb) * MiB,
     allowPrivateWebhooks: env.WEBHOOK_ALLOW_PRIVATE_NETWORKS === 'true',
+    accessLogDays,
   };
 }
