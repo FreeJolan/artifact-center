@@ -754,11 +754,30 @@ Verify these with small prototypes before building on them. Each open item has a
 
 | ID | What to verify | Status | If it fails |
 |---|---|---|---|
-| S1 | Deploy to Vercel and test the partitioned-cookie flow on a real wildcard domain in Chrome, Firefox and Safari 26.2 or later, both in the viewer page iframe and opened directly. Then check how Safari 18.x behaves. | Open | For any browser that fails, build a fallback that carries the credential in the hostname, and add that work to phase 1. |
+| S1 | Deploy to Vercel and test the partitioned-cookie flow on a real wildcard domain in Chrome, Firefox and Safari 26.2 or later, both in the viewer page iframe and opened directly. Then check how Safari 18.x behaves. | Verified 2026-12-09, Safari 18.x pending (see results) | For any browser that fails, build a fallback that carries the credential in the hostname, and add that work to phase 1. |
 | S2 | R2 presigned PUT with a signed `x-amz-checksum-sha256`: is a wrong body rejected; does `HeadObject` return the checksum | Verified on Cloudflare R2, 2026-12-09 | — |
 | S3 | R2 presigned GET with `response-content-type` and `response-content-disposition`; R2 CORS with a wildcard origin such as `https://*.example-content.com` | Verified on Cloudflare R2, 2026-12-09 | — |
-| S4 | Vercel: how `public/_artc/` behaves on the wildcard domain; the `Host` header; streaming an R2 object from the function with Range support; how long a subresource takes with a cold start plus one Neon query | Open | If it is too slow, enlarge the in-memory cache, and consider moving the gateway to a Cloudflare Worker later. |
-| S5 | Better Auth: complete the device flow with plain fetch; a session cookie named with `__Host-`; merging sign-ins with the same email from different methods; computing the role in `session.create.before` | Open | If `__Host-` fails, keep `__Secure-` (section 5.3). If anything else fails, the sign-in design changes, so do this item first. |
+| S4 | Vercel: how `public/_artc/` behaves on the wildcard domain; the `Host` header; streaming an R2 object from the function with Range support; how long a subresource takes with a cold start plus one Neon query | Verified 2026-12-09 (see results) | If it is too slow, enlarge the in-memory cache, and consider moving the gateway to a Cloudflare Worker later. |
+| S5 | Better Auth: complete the device flow with plain fetch; a session cookie named with `__Host-`; merging sign-ins with the same email from different methods; computing the role in `session.create.before` | Verified 2026-12-09 (see results) | If `__Host-` fails, keep `__Secure-` (section 5.3). If anything else fails, the sign-in design changes, so do this item first. |
+
+**S1 results.** On the reference deployment (`staging.artifact-center.space` and `*.staging.artifact-center-content.space`, then production), the partitioned content cookie works embedded in the viewer page and opened directly in Chromium, Firefox and WebKit through Playwright, and in Safari 26.6.2 on macOS. WebKit on Linux refuses partitioned cookies in frames of another site; there the viewer page offers the artifact in a new tab, where it opens (the browser suite checks that path with Firefox set to block third-party cookies). Firefox and Safari also refuse downloads from such frames, so the entry script hands downloads to the viewer page (section 7.6). Safari 18.x has not been checked on a real browser yet.
+
+**S4 results.** Measured on staging (function in `sin1`, Neon in Singapore, Cloudflare R2), with `Server-Timing` (`app`, `db`, `storage`) on every response:
+
+- `public/_artc/` is served by the CDN on every host, including the wildcard content domain, and the function sees the original `Host`.
+- Platform API requests take 1 to 5 ms in the function.
+- An artifact file took 60 to 90 ms, nearly all of it the R2 read. With the in-memory cache of small files (`BLOB_CACHE_MB`, 64 MiB per instance, files up to 1 MiB; blobs never change, so it needs no invalidation) a warm request takes about 4 ms, of which one Neon query is about 2 ms.
+- The first request to a new instance took 0.9 s for an asset (0.76 s connecting to R2, 30 ms connecting to Neon) and up to 2.8 s for a page; later requests on that instance are warm. Fluid compute keeps instances alive between requests.
+- What a visitor sees is dominated by the network path to the region. From one network in China the Vercel edge was `pdx1` (US West), adding a trans-Pacific hop to `sin1`; from another it was `sin1`. Put the function in the database's region and pick the region for the people who use the instance.
+
+The fallback is not needed: the gateway stays in the function.
+
+**S5 results.**
+
+- The CLI completes the device flow with plain `fetch`.
+- The session cookie is `__Secure-ac.session_token` on https. Better Auth's cookie prefix setting does not produce a `__Host-` name, so section 5.3's fallback applies; the cookie is host-only and `SameSite=Lax`.
+- Someone who signed in with an email link and later signs in with OpenID Connect for the same verified address gets the same account (`apps/server/src/oidc.test.ts`).
+- The role is computed in `session.create.before`, so allowlist and administrator changes apply at the next sign-in, and removing an allowlist rule applies to existing sessions (`apps/server/src/review.test.ts`).
 
 **S2 results.** The presigned PUT was signed with `x-amz-checksum-sha256`, kept as a signed header through `unhoistableHeaders`.
 
@@ -778,7 +797,7 @@ Verify these with small prototypes before building on them. Each open item has a
 
 | Milestone | Content | Depends on |
 |---|---|---|
-| M0 Technical checks | Section 14: S1, S4, S5 (S2 and S3 are verified) | — |
+| M0 Technical checks | Section 14: S1 to S5 (all verified; Safari 18.x still to check) | — |
 | M1 Skeleton | Monorepo, TypeScript, lint, CI (GitHub Actions: unit and integration tests), license, README draft; the `core` package | — |
 | M2 Data and storage | Drizzle schema and migrations, repository functions, S3 and local BlobStore implementations, and their integration tests | M1 |
 | M3 Sign-in | Better Auth configuration, allowlist and roles, device code endpoints, API keys, `/device` and `/login` pages | M2, S5 |

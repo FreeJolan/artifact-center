@@ -22,10 +22,15 @@ Create at least one of: a GitHub OAuth app, a Google OAuth client, an OIDC clien
 
 ## 4. Project
 
-1. Fork or import this repository into a new Vercel project. `vercel.json` sets the install and build commands; the build uses the [Build Output API](https://vercel.com/docs/build-output-api) and runs database migrations.
-2. Add the domains: `hub.example.com`, `example-content.com` and `*.example-content.com`.
-3. Set the environment variables from [Configuration](configuration.md), including `CRON_SECRET`. The hourly cleanup cron is registered automatically.
-4. Deploy.
+1. Create the project: use the button, or fork or import this repository into a new Vercel project.
+
+   [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FFreeJolan%2Fartifact-center&project-name=artifact-center&repository-name=artifact-center&env=APP_URL,FILES_DOMAIN,DATABASE_URL,AUTH_SECRET,CONTENT_TOKEN_SECRET,ADMIN_EMAILS,STORAGE,S3_ENDPOINT,S3_REGION,S3_BUCKET,S3_ACCESS_KEY_ID,S3_SECRET_ACCESS_KEY,CRON_SECRET&envDescription=Domains,+Postgres,+secrets,+administrators+and+S3-compatible+storage.+Add+a+sign-in+method+%28GitHub,+Google,+OIDC+or+email%29+before+you+use+the+instance.&envLink=https%3A%2F%2Fgithub.com%2FFreeJolan%2Fartifact-center%2Fblob%2Fmain%2Fdocs%2Fconfiguration.md)
+
+   `vercel.json` sets the install and build commands. Vercel installs with the pnpm version in `package.json`, and the build uses the [Build Output API](https://vercel.com/docs/build-output-api) and runs database migrations, so `DATABASE_URL` (or `DATABASE_URL_UNPOOLED`) must be available at build time.
+2. In **Settings → Functions**, set the function region to your database's region. Most of a request's time is the path from the visitor to that region and the database queries from it; keeping the function next to the database saves a round trip per query.
+3. Add the domains: `hub.example.com`, `example-content.com` and `*.example-content.com`.
+4. Set the environment variables from [Configuration](configuration.md), including `CRON_SECRET` and at least one sign-in method. The hourly cleanup cron is registered automatically.
+5. Deploy again so the function starts with the full configuration. Until the configuration is complete, the function fails to start and its logs list every missing or invalid setting.
 
 ## 5. Check it
 
