@@ -9,6 +9,7 @@ import { createGateway } from './gateway/gateway';
 import { type EmailSender, resendSender } from './lib/email';
 import { hostOf } from './lib/http';
 import { createPlatform } from './platform/platform';
+import { defaultSkillRoot } from './platform/skill';
 import { VERSION } from './version';
 
 export interface ContextOverrides {
@@ -17,6 +18,7 @@ export interface ContextOverrides {
   sendEmail?: EmailSender | null;
   now?: () => Date;
   version?: string;
+  skillRoot?: string | null;
 }
 
 export function createStore(config: Config): BlobStore {
@@ -46,6 +48,7 @@ export function createAppContext(
     sendEmail,
     now: overrides.now ?? (() => new Date()),
     version: overrides.version ?? VERSION,
+    skillRoot: overrides.skillRoot !== undefined ? overrides.skillRoot : defaultSkillRoot(),
     close,
   };
 }
