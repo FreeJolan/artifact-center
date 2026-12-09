@@ -48,6 +48,34 @@ export const artifactShares = pgTable(
   (t) => [primaryKey({ columns: [t.artifactId, t.email] }), index('artifact_shares_email_idx').on(t.email)],
 );
 
+/**
+ * Links that open one private artifact without an account until they expire or are revoked. Only the SHA-256 of the
+ * token is stored.
+ */
+export const tempLinks = pgTable(
+  'temp_links',
+  {
+    id: text('id').primaryKey(),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    /** A pinned version, or null for whatever version is the latest when the link is opened. */
+    version: integer('version'),
+    tokenHash: text('token_hash').notNull().unique(),
+    label: text('label'),
+    createdBy: text('created_by')
+      .notNull()
+      .references(() => user.id),
+    createdAt: createdAt(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revokedBy: text('revoked_by').references(() => user.id),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    uses: integer('uses').notNull().default(0),
+  },
+  (t) => [index('temp_links_artifact_idx').on(t.artifactId, t.createdAt.desc())],
+);
+
 export const versions = pgTable(
   'versions',
   {

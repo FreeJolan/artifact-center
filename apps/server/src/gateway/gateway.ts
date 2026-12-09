@@ -19,6 +19,7 @@ import type { AppContext } from '../context';
 import { hostOf } from '../lib/http';
 import type { ArtifactRow } from '../services/access';
 import { loadArtifact } from '../services/access';
+import { LINK_PRINCIPAL, linkValidUntil, openLink } from '../services/links';
 import { hashToken } from '../services/publish';
 import { gatewayPage } from './pages';
 
@@ -194,6 +195,28 @@ export function createGateway(ctx: AppContext) {
     }
 
     // One-time bootstrap from the platform: exchange the token for the content cookie.
+    // A temporary link: anyone holding it may open this artifact (and version) until it expires or is revoked.
+    if (url.pathname.startsWith('/_artc/t/')) {
+      const found = await openLink(ctx, url.pathname.slice('/_artc/t/'.length));
+      if (!found || found.artifact.id !== target.artifactId || found.link.version !== target.version) return linkGone();
+      const expires = Math.min(nowSeconds + config.contentCookieTtl, Math.floor(found.link.expiresAt.getTime() / 1000));
+      const value = signContentToken(
+        {
+          a: found.artifact.id,
+          v: found.link.version,
+          u: `${LINK_PRINCIPAL}${found.link.id}`,
+          e: found.artifact.accessEpoch,
+          x: expires,
+        },
+        config.contentTokenSecret,
+      );
+      return redirect('/', {
+        'Set-Cookie': cookieHeader(value, expires - nowSeconds),
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      });
+    }
+
     if (url.pathname === '/_artc/auth') {
       const token = url.searchParams.get('t') ?? '';
       const mode = url.searchParams.get('mode') === 'embed' ? 'embed' : 'open';
@@ -220,18 +243,13 @@ export function createGateway(ctx: AppContext) {
           { en: 'Access to this artifact changed. Open it again.', zh: '这个产物的访问权限有变化，请重新打开。' },
         );
       }
+      const expires = nowSeconds + config.contentCookieTtl;
       const value = signContentToken(
-        {
-          a: row.artifactId,
-          v: row.version,
-          u: row.userId,
-          e: artifact.accessEpoch,
-          x: nowSeconds + config.contentCookieTtl,
-        },
+        { a: row.artifactId, v: row.version, u: row.userId, e: artifact.accessEpoch, x: expires },
         config.contentTokenSecret,
       );
       return redirect(`/_artc/check?mode=${mode}&next=${encodeURIComponent(sameOriginPath(row.path))}`, {
-        'Set-Cookie': cookieHeader(value, config.contentCookieTtl),
+        'Set-Cookie': cookieHeader(value, expires - nowSeconds),
       });
     }
 
@@ -321,6 +339,18 @@ export function createGateway(ctx: AppContext) {
   return app;
 }
 
+/** The page for a temporary link that expired or was revoked while someone was using it. */
+function linkGone(): Response {
+  return errorPage(
+    410,
+    { en: 'This link no longer works', zh: '这个链接已失效' },
+    {
+      en: 'The temporary link has expired or was revoked. Ask the person who sent it for a new one.',
+      zh: '这个临时链接已过期或被撤销。请向发给你链接的人要一个新的。',
+    },
+  );
+}
+
 async function checkPrivateAccess(
   ctx: AppContext,
   request: Request,
@@ -333,8 +363,15 @@ async function checkPrivateAccess(
   const headers = request.headers;
   const cookie = /(?:^|;\s*)__Host-ac_content=([^;]+)/.exec(headers.get('cookie') ?? '')?.[1];
   const claims = verifyContentToken(cookie, ctx.config.contentTokenSecret, nowSeconds);
-  let valid = claims !== null && claims.a === artifact.id && claims.v === version && claims.e === artifact.accessEpoch;
-  if (valid && claims) {
+  let valid = claims !== null && claims.a === artifact.id && claims.v === version;
+  if (valid && claims?.u.startsWith(LINK_PRINCIPAL)) {
+    // A temporary link is an explicit grant: it is checked itself (revoked, expired), not the access epoch.
+    valid = (await linkValidUntil(ctx, claims.u.slice(LINK_PRINCIPAL.length), artifact.id, version)) !== null;
+    if (!valid && navigation) return linkGone();
+  } else if (valid && claims) {
+    valid = claims.e === artifact.accessEpoch;
+  }
+  if (valid && claims && !claims.u.startsWith(LINK_PRINCIPAL)) {
     const [viewer] = await ctx.db
       .select({ disabledAt: userTable.disabledAt })
       .from(userTable)

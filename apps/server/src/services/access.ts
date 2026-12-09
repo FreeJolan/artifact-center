@@ -59,6 +59,19 @@ export function notFound(): AppError {
   });
 }
 
+/**
+ * Loads an artifact the principal may manage (update, share, link, delete), or throws as if it did not exist. Today
+ * that is the owner; teams add their members.
+ */
+export async function loadManaged(
+  ctx: AppContext,
+  id: string,
+  principal: { user: { id: string } },
+  options: { allowDeleted?: boolean } = {},
+) {
+  return loadOwned(ctx, id, principal.user.id, options);
+}
+
 /** Loads an artifact the principal owns, or throws as if it did not exist. */
 export async function loadOwned(ctx: AppContext, id: string, userId: string, options: { allowDeleted?: boolean } = {}) {
   const artifact = await loadArtifact(ctx, id);

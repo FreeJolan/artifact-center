@@ -119,6 +119,21 @@ describe('CLI', () => {
     expect((await ac(['deploy', 'leaky', '--allow-secrets'])).ok).toBe(true);
   });
 
+  it('lists and revokes temporary links made in the web app', async () => {
+    const web = await signIn(h, 'dev@team.example');
+    const id = link.split('/v/')[1];
+    const created = await h.fetch(`${base}/api/v1/artifacts/${id}/links`, {
+      method: 'POST',
+      headers: { cookie: web, origin: base, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+      body: JSON.stringify({ expiresIn: '1d', label: 'review' }),
+    });
+    const linkId = ((await created.json()) as any).link.id as string;
+    const listed = await ac(['links', link]);
+    expect(listed.links).toEqual([expect.objectContaining({ id: linkId, label: 'review', status: 'active' })]);
+    expect((await ac(['links', link, '--revoke', linkId])).revoked).toBe(linkId);
+    expect((await ac(['links', link])).links[0].status).toBe('revoked');
+  });
+
   it('lists, inspects, deletes, restores and purges', async () => {
     const listed = await ac(['list']);
     expect(listed.artifacts.length).toBeGreaterThanOrEqual(3);

@@ -41,6 +41,7 @@ When `deploy` fails with `LOGIN_REQUIRED` or `LOGIN_EXPIRED`, a browser sign-in 
 
 - `list`: my artifacts (`--shared`: artifacts other people shared with me; `--all`: include deleted ones).
 - `info <link>`: details and version history.
+- `links <link>`: temporary links that open the artifact without an account; `links <link> --revoke <id>` ends one. They are made in the web app; send the user there when they want one.
 - `remove <link>`: delete; it can be restored with `restore <link>`. Confirm with the user which artifact before deleting. Add `--purge` only when the user wants it gone permanently; that cannot be undone.
 - `whoami`: the server, sign-in state and storage use. `logout`: sign out on this machine.
 

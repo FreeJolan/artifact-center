@@ -39,6 +39,7 @@ import {
   updateArtifact,
   updateShares,
 } from '../services/artifacts';
+import { createLink, deleteOldLinks, listLinks, revokeLink } from '../services/links';
 import { preview } from '../services/preview';
 import { completeUpload, createUpload, hashToken, putBlob } from '../services/publish';
 
@@ -296,6 +297,23 @@ export function createApi(ctx: AppContext) {
   api.post('/artifacts/:id/shares', async (c) => {
     const principal = await requirePrincipal(ctx, c);
     return c.json({ ok: true, artifact: await updateShares(ctx, principal, c.req.param('id'), await readJson(c)) });
+  });
+
+  // Temporary links. Creating one widens access, so only the web app may do it; anyone who manages may list and revoke.
+  api.get('/artifacts/:id/links', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json({ ok: true, links: await listLinks(ctx, principal, c.req.param('id')) });
+  });
+
+  api.post('/artifacts/:id/links', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json({ ok: true, ...(await createLink(ctx, principal, c.req.param('id'), await readJson(c))) });
+  });
+
+  api.delete('/artifacts/:id/links/:linkId', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await revokeLink(ctx, principal, c.req.param('id'), c.req.param('linkId')));
   });
 
   api.post('/artifacts/:id/rollback', async (c) => {
@@ -628,7 +646,8 @@ export async function runHourlyCleanup(ctx: AppContext) {
     .returning({ id: cliLogins.id });
   await ctx.db.delete(deviceCodeTable).where(lt(deviceCodeTable.expiresAt, now));
   await ctx.db.delete(verification).where(lt(verification.expiresAt, now));
-  return { uploads: removedUploads, objects, bootstraps: bootstraps.length, cliLogins: logins.length };
+  const links = await deleteOldLinks(ctx);
+  return { uploads: removedUploads, objects, bootstraps: bootstraps.length, cliLogins: logins.length, links };
 }
 
 export function cronRoutes(ctx: AppContext) {

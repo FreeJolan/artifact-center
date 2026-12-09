@@ -1445,3 +1445,53 @@ pre {
     padding: 20px;
   }
 }
+
+/* Temporary links in the details panel */
+.link-form {
+  flex-wrap: wrap;
+}
+.link-form .input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.link-created {
+  display: grid;
+  gap: 6px;
+  margin-block: 8px;
+}
+.link-created .input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+.link-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.link-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.link-item:not(.is-active) {
+  opacity: 0.65;
+}
+.link-main {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.link-label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.link-meta {
+  font-size: 12px;
+}
