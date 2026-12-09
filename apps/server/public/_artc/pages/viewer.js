@@ -116,7 +116,7 @@ export async function viewerPage(id) {
     { class: 'viewer-bar' },
     state.me?.user
       ? routeLink(
-          artifact.isOwner ? `/#${id}` : '/shared',
+          artifact.team ? `/teams/${artifact.team.slug}#${id}` : artifact.isOwner ? `/#${id}` : '/shared',
           { class: 'icon-button', 'aria-label': t('viewer.back'), title: t('viewer.back') },
           icon('back'),
         )
@@ -152,7 +152,13 @@ export async function viewerPage(id) {
         icon('external'),
         h('span', { class: 'hide-narrow' }, t('viewer.openDirect')),
       ),
-      artifact.isOwner ? routeLink(`/#${id}`, { class: 'button button-small' }, t('viewer.manage')) : null,
+      artifact.canManage
+        ? routeLink(
+            artifact.team ? `/teams/${artifact.team.slug}#${id}` : `/#${id}`,
+            { class: 'button button-small' },
+            t('viewer.manage'),
+          )
+        : null,
     ),
   );
 

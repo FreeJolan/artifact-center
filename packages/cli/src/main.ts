@@ -1,5 +1,5 @@
 import { CliError, parseArgs } from './args';
-import { deploy, info, links, list, login, logout, remove, restore, whoami } from './commands';
+import { deploy, info, links, list, login, logout, remove, restore, teamsCommand, whoami } from './commands';
 import { resolveServer } from './config';
 import { CLI_VERSION, latestCli } from './http';
 
@@ -15,6 +15,7 @@ Commands:
     --private                Only you can open it (the default for new artifacts).
     --link                   Anyone with the link can open the latest version (new artifacts only).
     --share <emails>         Also let these people open it after signing in (comma-separated).
+    --team <team>            Publish a new artifact to a team space (see \`teams\`); its members can open it.
     --spa | --static         Serve index.html for unknown page paths, or not (detected automatically).
     --force                  With --update: publish even if someone published a newer version meanwhile.
     --allow-secrets          Skip the credential checks. Only when the user explicitly asks for it.
@@ -24,6 +25,8 @@ Commands:
   logout                     Sign out on this machine.
   whoami                     Show the server, sign-in state and storage use.
   list [--shared] [--all]    My artifacts; --shared: artifacts shared with me; --all: include deleted ones.
+  list --team <team>         A team's artifacts.
+  teams                      The teams I am in, with my role in each.
   info <link>                Details and version history.
   remove <link> [--purge]    Delete (can be restored); --purge deletes permanently.
   restore <link>             Restore a deleted artifact.
@@ -88,6 +91,9 @@ export async function run(argv: string[]): Promise<{ output: Record<string, unkn
         break;
       case 'links':
         output = await links(server, args);
+        break;
+      case 'teams':
+        output = await teamsCommand(server);
         break;
       default:
         throw new CliError('INVALID_ARGUMENT', `Unknown command: ${command}. Run --help for the list.`);

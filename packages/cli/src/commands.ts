@@ -181,6 +181,7 @@ export async function deploy(server: string, args: ParsedArgs, log: Log): Promis
     routing,
     allowSecrets: options['allow-secrets'] === true,
     force: options.force === true,
+    team: typeof options.team === 'string' ? options.team : undefined,
   };
   const plan = await authed<Json>(server, auth, 'POST', '/api/v1/uploads', request);
   let result: Json;
@@ -307,6 +308,13 @@ export async function whoami(server: string): Promise<Json> {
 
 export async function list(server: string, args: ParsedArgs): Promise<Json> {
   const auth = await requireAuth(server, { startSignIn: false });
+  if (typeof args.options.team === 'string') {
+    const team = encodeURIComponent(args.options.team);
+    const live = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?team=${team}`);
+    if (!args.options.all) return { ok: true, artifacts: live.artifacts, nextCursor: live.nextCursor };
+    const deleted = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?team=${team}&deleted=1`);
+    return { ok: true, artifacts: [...live.artifacts, ...deleted.artifacts], nextCursor: live.nextCursor };
+  }
   const query = args.options.shared ? 'scope=shared' : args.options.all ? 'deleted=1' : 'scope=mine';
   const mine = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?${query}`);
   if (args.options.all && !args.options.shared) {
@@ -330,6 +338,12 @@ export async function remove(server: string, args: ParsedArgs): Promise<Json> {
   const auth = await requireAuth(server, { startSignIn: false });
   if (!args.options.purge) return authed<Json>(server, auth, 'DELETE', `/api/v1/artifacts/${id}`);
   return authed<Json>(server, auth, 'POST', `/api/v1/artifacts/${id}/purge`, { confirm: id });
+}
+
+/** The teams you are in, with your role in each. Teams are created and managed in the web app. */
+export async function teamsCommand(server: string): Promise<Json> {
+  const auth = await requireAuth(server, { startSignIn: false });
+  return authed<Json>(server, auth, 'GET', '/api/v1/teams');
 }
 
 /** Temporary links of an artifact: list them, or revoke one. Creating them is for the web app (it widens access). */

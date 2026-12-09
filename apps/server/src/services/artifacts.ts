@@ -10,6 +10,7 @@ import {
 import {
   artifactShares,
   artifacts,
+  teams,
   user as userTable,
   type Visibility,
   versionFiles,
@@ -21,14 +22,17 @@ import type { AppContext } from '../context';
 import {
   type ArtifactRow,
   artifactLinks,
+  canManage,
   canRead,
   describeAccess,
   listShares,
   loadArtifact,
-  loadOwned,
+  loadManaged,
   notFound,
+  teamRoleOf,
 } from './access';
 import { accessExpandForbidden, insertVersionFiles } from './publish';
+import { teamBySlug, teamNotFound } from './teams';
 
 const PAGE_SIZE = 50;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -44,11 +48,18 @@ export interface ArtifactSummary {
   deletedAt: string | null;
   blocked: boolean;
   owner: { id: string; name: string; email: string } | null;
+  /** The team space the artifact is in, or null for a personal space. */
+  team: { slug: string; name: string } | null;
   viewUrl: string;
   url: string;
 }
 
-function summary(ctx: AppContext, row: ArtifactRow, owner: ArtifactSummary['owner']): ArtifactSummary {
+function summary(
+  ctx: AppContext,
+  row: ArtifactRow,
+  owner: ArtifactSummary['owner'],
+  team: ArtifactSummary['team'] = null,
+): ArtifactSummary {
   const links = artifactLinks(ctx, row.id, row.latestVersion);
   return {
     id: row.id,
@@ -61,6 +72,7 @@ function summary(ctx: AppContext, row: ArtifactRow, owner: ArtifactSummary['owne
     deletedAt: row.deletedAt ? row.deletedAt.toISOString() : null,
     blocked: Boolean(row.blockedAt),
     owner,
+    team,
     viewUrl: links.viewUrl,
     url: links.url,
   };
@@ -81,12 +93,35 @@ function cursorOf(row: ArtifactRow): string {
 export async function listArtifacts(
   ctx: AppContext,
   principal: Principal,
-  options: { scope: 'mine' | 'shared'; deleted: boolean; cursor?: string },
+  options: { scope: 'mine' | 'shared' | 'team'; team?: string; deleted: boolean; cursor?: string },
 ) {
   const cursor = parseCursor(options.cursor);
   const after = cursor
     ? or(lt(artifacts.updatedAt, cursor.at), and(eq(artifacts.updatedAt, cursor.at), lt(artifacts.id, cursor.id)))
     : undefined;
+  if (options.scope === 'team') {
+    const team = options.team ? await teamBySlug(ctx, options.team) : null;
+    if (!team || !(await teamRoleOf(ctx, team.id, principal.user.id))) throw teamNotFound(options.team ?? '');
+    const rows = await ctx.db
+      .select({ artifact: artifacts, owner: { id: userTable.id, name: userTable.name, email: userTable.email } })
+      .from(artifacts)
+      .innerJoin(userTable, eq(userTable.id, artifacts.ownerId))
+      .where(
+        and(
+          eq(artifacts.teamId, team.id),
+          options.deleted ? isNotNull(artifacts.deletedAt) : isNull(artifacts.deletedAt),
+          after,
+        ),
+      )
+      .orderBy(desc(artifacts.updatedAt), desc(artifacts.id))
+      .limit(PAGE_SIZE + 1);
+    const page = rows.slice(0, PAGE_SIZE);
+    const space = { slug: team.slug, name: team.name };
+    return {
+      artifacts: page.map((row) => summary(ctx, row.artifact, row.owner, space)),
+      nextCursor: rows.length > PAGE_SIZE ? cursorOf(page[page.length - 1]!.artifact) : null,
+    };
+  }
   if (options.scope === 'mine') {
     const rows = await ctx.db
       .select()
@@ -94,6 +129,7 @@ export async function listArtifacts(
       .where(
         and(
           eq(artifacts.ownerId, principal.user.id),
+          isNull(artifacts.teamId),
           options.deleted ? isNotNull(artifacts.deletedAt) : isNull(artifacts.deletedAt),
           after,
         ),
@@ -107,10 +143,15 @@ export async function listArtifacts(
     };
   }
   const rows = await ctx.db
-    .select({ artifact: artifacts, owner: { id: userTable.id, name: userTable.name, email: userTable.email } })
+    .select({
+      artifact: artifacts,
+      owner: { id: userTable.id, name: userTable.name, email: userTable.email },
+      team: { slug: teams.slug, name: teams.name },
+    })
     .from(artifactShares)
     .innerJoin(artifacts, eq(artifacts.id, artifactShares.artifactId))
     .innerJoin(userTable, eq(userTable.id, artifacts.ownerId))
+    .leftJoin(teams, eq(teams.id, artifacts.teamId))
     .where(
       and(
         eq(artifactShares.email, principal.user.email),
@@ -123,7 +164,7 @@ export async function listArtifacts(
     .limit(PAGE_SIZE + 1);
   const page = rows.slice(0, PAGE_SIZE);
   return {
-    artifacts: page.map((row) => summary(ctx, row.artifact, row.owner)),
+    artifacts: page.map((row) => summary(ctx, row.artifact, row.owner, row.team?.slug ? row.team : null)),
     nextCursor: rows.length > PAGE_SIZE ? cursorOf(page[page.length - 1]!.artifact) : null,
   };
 }
@@ -131,33 +172,40 @@ export async function listArtifacts(
 export async function getArtifactDetail(ctx: AppContext, principal: Principal | null, id: string) {
   const artifact = await loadArtifact(ctx, id);
   if (!artifact) throw notFound();
-  const isOwner = principal?.user.id === artifact.ownerId;
-  if (!isOwner) {
+  const teamRole = principal && artifact.teamId ? await teamRoleOf(ctx, artifact.teamId, principal.user.id) : null;
+  // The publisher of a team artifact is an owner only while they are in the team.
+  const isOwner = principal?.user.id === artifact.ownerId && (!artifact.teamId || teamRole !== null);
+  const manage = principal ? await canManage(ctx, artifact, principal.user) : false;
+  if (!isOwner && !manage) {
     const viewer = principal ? { id: principal.user.id, email: principal.user.email } : null;
     if (!(await canRead(ctx, artifact, viewer, null))) throw notFound();
   }
+  const [team] = artifact.teamId
+    ? await ctx.db.select({ slug: teams.slug, name: teams.name }).from(teams).where(eq(teams.id, artifact.teamId))
+    : [];
   const [owner] = await ctx.db
     .select({ id: userTable.id, name: userTable.name, email: userTable.email, image: userTable.image })
     .from(userTable)
     .where(eq(userTable.id, artifact.ownerId));
   const sharedViewer =
     !isOwner && principal ? (await listShares(ctx, artifact.id)).includes(principal.user.email) : false;
-  const history =
-    isOwner || sharedViewer
-      ? await ctx.db
-          .select({
-            number: versions.number,
-            fileCount: versions.fileCount,
-            totalBytes: versions.totalBytes,
-            createdAt: versions.createdAt,
-            restoredFrom: versions.restoredFrom,
-            secretsAllowed: versions.secretsAllowed,
-          })
-          .from(versions)
-          .where(eq(versions.artifactId, artifact.id))
-          .orderBy(desc(versions.number))
-      : [];
-  const shares = isOwner ? await listShares(ctx, artifact.id) : null;
+  // People let in by name (owner, team, shares) see the history and the owner's email.
+  const insider = isOwner || teamRole !== null || sharedViewer;
+  const history = insider
+    ? await ctx.db
+        .select({
+          number: versions.number,
+          fileCount: versions.fileCount,
+          totalBytes: versions.totalBytes,
+          createdAt: versions.createdAt,
+          restoredFrom: versions.restoredFrom,
+          secretsAllowed: versions.secretsAllowed,
+        })
+        .from(versions)
+        .where(eq(versions.artifactId, artifact.id))
+        .orderBy(desc(versions.number))
+    : [];
+  const shares = manage ? await listShares(ctx, artifact.id) : null;
   // A file artifact holds one file per version, and each version may hold a different kind of file.
   const fileRows =
     artifact.kind === 'file'
@@ -190,18 +238,21 @@ export async function getArtifactDetail(ctx: AppContext, principal: Principal | 
   };
   // People who only reach a `link` artifact through its public link learn the owner's name, not their email.
   const ownerInfo = owner
-    ? isOwner || sharedViewer
+    ? insider
       ? { id: owner.id, name: owner.name, email: owner.email }
       : principal
         ? { id: owner.id, name: owner.name, email: '' }
         : null
     : null;
   return {
-    ...summary(ctx, artifact, ownerInfo),
+    ...summary(ctx, artifact, ownerInfo, team ?? null),
     ownerImage: ownerInfo ? (owner?.image ?? null) : null,
     routing: artifact.routing,
     isOwner,
-    canSeeHistory: isOwner || sharedViewer,
+    canManage: manage,
+    canPurge: principal ? await canManage(ctx, artifact, principal.user, 'purge') : false,
+    teamRole,
+    canSeeHistory: insider,
     shares,
     access: shares ? describeAccess(artifact.visibility, shares) : null,
     file: fileOf(artifact.latestVersion),
@@ -215,7 +266,7 @@ export async function getArtifactDetail(ctx: AppContext, principal: Principal | 
 }
 
 export async function updateArtifact(ctx: AppContext, principal: Principal, id: string, body: Record<string, unknown>) {
-  const artifact = await loadOwned(ctx, id, principal.user.id);
+  const artifact = await loadManaged(ctx, id, principal);
   const patch: Partial<typeof artifacts.$inferInsert> = {};
   if (body.title !== undefined) {
     const title = normalizeTitle(body.title, '');
@@ -256,7 +307,7 @@ export async function updateArtifact(ctx: AppContext, principal: Principal, id: 
 }
 
 export async function updateShares(ctx: AppContext, principal: Principal, id: string, body: Record<string, unknown>) {
-  const artifact = await loadOwned(ctx, id, principal.user.id);
+  const artifact = await loadManaged(ctx, id, principal);
   const parse = (value: unknown, field: string): string[] => {
     if (value === undefined) return [];
     if (!Array.isArray(value)) {
@@ -308,7 +359,7 @@ export async function updateShares(ctx: AppContext, principal: Principal, id: st
 
 /** Publishes a copy of an earlier version as the new latest version. History is never rewritten. */
 export async function rollback(ctx: AppContext, principal: Principal, id: string, body: Record<string, unknown>) {
-  const artifact = await loadOwned(ctx, id, principal.user.id);
+  const artifact = await loadManaged(ctx, id, principal);
   const target = Number(body.version);
   const [source] = Number.isSafeInteger(target)
     ? await ctx.db
@@ -354,7 +405,7 @@ export async function rollback(ctx: AppContext, principal: Principal, id: string
 }
 
 export async function deleteArtifact(ctx: AppContext, principal: Principal, id: string) {
-  const artifact = await loadOwned(ctx, id, principal.user.id);
+  const artifact = await loadManaged(ctx, id, principal);
   await ctx.db
     .update(artifacts)
     .set({ deletedAt: ctx.now(), updatedAt: ctx.now() })
@@ -363,14 +414,14 @@ export async function deleteArtifact(ctx: AppContext, principal: Principal, id: 
 }
 
 export async function restoreArtifact(ctx: AppContext, principal: Principal, id: string) {
-  const artifact = await loadOwned(ctx, id, principal.user.id, { allowDeleted: true });
+  const artifact = await loadManaged(ctx, id, principal, { allowDeleted: true });
   await ctx.db.update(artifacts).set({ deletedAt: null, updatedAt: ctx.now() }).where(eq(artifacts.id, artifact.id));
   return getArtifactDetail(ctx, principal, id);
 }
 
 /** Removes the artifact, its versions and shares. Blob bytes are reclaimed by a later garbage collector. */
 export async function purgeArtifact(ctx: AppContext, principal: Principal, id: string, body: Record<string, unknown>) {
-  const artifact = await loadOwned(ctx, id, principal.user.id, { allowDeleted: true });
+  const artifact = await loadManaged(ctx, id, principal, { allowDeleted: true, action: 'purge' });
   if (body.confirm !== artifact.id) {
     throw new AppError(400, 'CONFIRMATION_REQUIRED', {
       en: 'Permanent deletion needs { "confirm": "<artifact ID>" }.',
