@@ -195,6 +195,32 @@ export function dialog({ title, body, buttons = [{ label: t('close'), value: nul
   });
 }
 
+/** Storage used of a limit, as a bar and a line of text. */
+export function storageMeter(storage) {
+  const ratio = storage.limit > 0 ? Math.min(1, storage.used / storage.limit) : 1;
+  return h(
+    'div',
+    { class: 'storage-meter' },
+    h(
+      'div',
+      {
+        class: 'meter',
+        role: 'progressbar',
+        'aria-valuemin': 0,
+        'aria-valuemax': 100,
+        'aria-valuenow': Math.round(ratio * 100),
+        'aria-label': t('storage.title'),
+      },
+      h('span', { class: `meter-fill${ratio >= 0.9 ? ' is-full' : ''}`, style: `width: ${(ratio * 100).toFixed(1)}%` }),
+    ),
+    h(
+      'p',
+      { class: 'hint' },
+      t('storage.usedOf', { used: formatBytes(storage.used), limit: formatBytes(storage.limit) }),
+    ),
+  );
+}
+
 export function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   const units = ['KiB', 'MiB', 'GiB', 'TiB'];

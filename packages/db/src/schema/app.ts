@@ -359,6 +359,8 @@ export const uploads = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     artifactId: text('artifact_id'),
+    /** The team space the upload goes to (its storage is reserved there), or null for the publisher's own space. */
+    teamId: text('team_id'),
     /** latest_version when the session was created; completing fails if someone published in between. */
     baseVersion: integer('base_version'),
     request: jsonb('request').$type<UploadRequest>().notNull(),
@@ -369,6 +371,27 @@ export const uploads = pgTable(
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   },
   (t) => [index('uploads_expires_idx').on(t.expiresAt)],
+);
+
+/** Settings administrators change in the web app (design phase 3, section 3); they win over environment variables. */
+export const instanceSettings = pgTable('instance_settings', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').$type<unknown>().notNull(),
+  updatedBy: text('updated_by'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** A storage limit for one person or one team, set by an administrator. */
+export const quotaOverrides = pgTable(
+  'quota_overrides',
+  {
+    ownerKind: text('owner_kind').$type<'user' | 'team'>().notNull(),
+    ownerId: text('owner_id').notNull(),
+    storageMb: integer('storage_mb').notNull(),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ownerKind, t.ownerId] })],
 );
 
 /** One-time tokens that let the content gateway set its cookie. Stored as sha256 of the token. */

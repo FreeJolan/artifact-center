@@ -15,6 +15,7 @@ import { requirePublisher } from '../auth/principal';
 import { canPublish, normalizeEmail } from '../auth/roles';
 import type { AppContext } from '../context';
 import { type ArtifactRow, canManage, loadArtifact, notFound, teamRoleOf } from './access';
+import { lockSpace, quotaError, type Space, spaceLimit, spaceOfArtifact, spaceUsage, storageOf } from './quotas';
 
 export const TEAM_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
 export const MAX_TEAMS_PER_PERSON = 50;
@@ -207,6 +208,7 @@ export async function getTeam(ctx: AppContext, principal: Principal, slug: strin
     createdAt: team.createdAt.toISOString(),
     members: members.map((m) => ({ ...m, addedAt: m.addedAt.toISOString() })),
     invites: invites.map((i) => ({ ...i, createdAt: i.createdAt.toISOString() })),
+    storage: await storageOf(ctx, { kind: 'team', id: team.id }),
   };
 }
 
@@ -446,9 +448,26 @@ export async function moveArtifact(ctx: AppContext, principal: Principal, id: st
     if ((await teamRoleOf(ctx, artifact.teamId, principal.user.id)) !== 'admin') throw forbidden();
   }
   if (teamId === artifact.teamId) return { ok: true as const, moved: false };
-  await ctx.db
-    .update(artifacts)
-    .set({ teamId, accessEpoch: sql`${artifacts.accessEpoch} + 1`, updatedAt: ctx.now() })
-    .where(eq(artifacts.id, artifact.id));
+  // Its bytes move too: the destination needs room for them. Both spaces are locked (in a fixed order, so two moves
+  // cannot wait on each other), then the artifact's row, so a version completing meanwhile is counted.
+  const destination: Space = teamId ? { kind: 'team', id: teamId } : { kind: 'user', id: artifact.ownerId };
+  const source = spaceOfArtifact(artifact);
+  await ctx.db.transaction(async (tx) => {
+    const spaces = [source, destination].sort((a, b) => `${a.kind}:${a.id}`.localeCompare(`${b.kind}:${b.id}`));
+    for (const space of spaces) await lockSpace(tx, space);
+    const [current] = await tx
+      .select({ storageBytes: artifacts.storageBytes })
+      .from(artifacts)
+      .where(eq(artifacts.id, artifact.id))
+      .for('update');
+    const limit = await spaceLimit(ctx, destination, tx);
+    if ((await spaceUsage(tx, destination, ctx.now())) + (current?.storageBytes ?? 0) > limit) {
+      throw quotaError(limit, destination);
+    }
+    await tx
+      .update(artifacts)
+      .set({ teamId, accessEpoch: sql`${artifacts.accessEpoch} + 1`, updatedAt: ctx.now() })
+      .where(eq(artifacts.id, artifact.id));
+  });
   return { ok: true as const, moved: true };
 }

@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { AppError, isArtifactId } from '@artifact-center/core';
+import { AppError, isArtifactId, MiB } from '@artifact-center/core';
 import {
   apikey,
   artifacts,
@@ -8,14 +8,17 @@ import {
   comments,
   contentBootstraps,
   deviceCode as deviceCodeTable,
+  quotaOverrides,
   session as sessionTable,
   signupRules,
+  teamMembers,
+  teams,
   uploads,
   user as userTable,
   verification,
 } from '@artifact-center/db';
 import { APIError } from 'better-auth/api';
-import { and, desc, eq, ilike, inArray, isNull, lt, or, sql, sum } from 'drizzle-orm';
+import { and, count, desc, eq, ilike, inArray, isNull, lt, or, sql, sum } from 'drizzle-orm';
 import { type Context, Hono } from 'hono';
 import { CLI_CLIENT_ID } from '../auth/auth';
 import {
@@ -57,6 +60,7 @@ import {
 } from '../services/notifications';
 import { preview } from '../services/preview';
 import { completeUpload, createUpload, hashToken, putBlob } from '../services/publish';
+import { getInstanceSettings, setInstanceSettings, setOverride, storageOf } from '../services/quotas';
 import {
   changeRole,
   createTeam,
@@ -92,14 +96,6 @@ function authErrorCode(error: unknown): string | undefined {
   if (!(error instanceof APIError)) return undefined;
   const body = error.body as { error?: string; code?: string } | undefined;
   return body?.error ?? body?.code;
-}
-
-async function usageOf(ctx: AppContext, userId: string): Promise<number> {
-  const [row] = await ctx.db
-    .select({ total: sum(artifacts.storageBytes) })
-    .from(artifacts)
-    .where(eq(artifacts.ownerId, userId));
-  return Number(row?.total ?? 0);
 }
 
 /** True when version `a` is older than `b` (major.minor.patch; pre-release suffixes ignored). */
@@ -264,7 +260,7 @@ export function createApi(ctx: AppContext) {
       user: principal.user,
       via: principal.via,
       canPublish: principal.user.role !== 'viewer',
-      storage: { used: await usageOf(ctx, principal.user.id), limit: ctx.config.userStorageLimitBytes },
+      storage: await storageOf(ctx, { kind: 'user', id: principal.user.id }),
       version: ctx.version,
     });
   });
@@ -764,7 +760,95 @@ export function createApi(ctx: AppContext) {
       .where(q ? or(ilike(userTable.email, `%${q}%`), ilike(userTable.name, `%${q}%`)) : undefined)
       .orderBy(desc(userTable.createdAt))
       .limit(200);
-    return c.json({ ok: true, users: rows });
+    // Storage of each person's personal space, and their limit.
+    const ids = rows.map((row) => row.id);
+    const used = ids.length
+      ? await ctx.db
+          .select({ id: artifacts.ownerId, total: sum(artifacts.storageBytes) })
+          .from(artifacts)
+          .where(and(inArray(artifacts.ownerId, ids), isNull(artifacts.teamId)))
+          .groupBy(artifacts.ownerId)
+      : [];
+    const overrides = ids.length
+      ? await ctx.db
+          .select({ id: quotaOverrides.ownerId, storageMb: quotaOverrides.storageMb })
+          .from(quotaOverrides)
+          .where(and(eq(quotaOverrides.ownerKind, 'user'), inArray(quotaOverrides.ownerId, ids)))
+      : [];
+    const settings = await getInstanceSettings(ctx);
+    const defaultLimit =
+      settings.userStorageMb !== null ? settings.userStorageMb * MiB : ctx.config.userStorageLimitBytes;
+    return c.json({
+      ok: true,
+      users: rows.map((row) => {
+        const override = overrides.find((item) => item.id === row.id)?.storageMb ?? null;
+        return {
+          ...row,
+          storage: {
+            used: Number(used.find((item) => item.id === row.id)?.total ?? 0),
+            limit: override !== null ? override * MiB : defaultLimit,
+            override,
+          },
+        };
+      }),
+    });
+  });
+
+  admin.get('/settings', async (c) => {
+    return c.json({
+      ok: true,
+      settings: await getInstanceSettings(ctx),
+      defaults: {
+        userStorageMb: Math.round(ctx.config.userStorageLimitBytes / MiB),
+        teamStorageMb: Math.round(ctx.config.teamStorageLimitBytes / MiB),
+        trashDays: null,
+      },
+    });
+  });
+
+  admin.put('/settings', async (c) => {
+    const principal = (await getPrincipal(ctx, c.req.raw.headers))!;
+    return c.json({ ok: true, settings: await setInstanceSettings(ctx, principal.user.id, await readJson(c)) });
+  });
+
+  admin.get('/teams', async (c) => {
+    const rows = await ctx.db
+      .select({ id: teams.id, slug: teams.slug, name: teams.name, createdAt: teams.createdAt })
+      .from(teams)
+      .where(isNull(teams.deletedAt))
+      .orderBy(teams.slug)
+      .limit(500);
+    const result = [];
+    for (const team of rows) {
+      const [members] = await ctx.db.select({ n: count() }).from(teamMembers).where(eq(teamMembers.teamId, team.id));
+      const [items] = await ctx.db
+        .select({ n: count() })
+        .from(artifacts)
+        .where(and(eq(artifacts.teamId, team.id), isNull(artifacts.deletedAt)));
+      result.push({
+        slug: team.slug,
+        name: team.name,
+        createdAt: team.createdAt.toISOString(),
+        members: members?.n ?? 0,
+        artifacts: items?.n ?? 0,
+        storage: await storageOf(ctx, { kind: 'team', id: team.id }),
+      });
+    }
+    return c.json({ ok: true, teams: result });
+  });
+
+  admin.patch('/teams/:slug', async (c) => {
+    const principal = (await getPrincipal(ctx, c.req.raw.headers))!;
+    const [team] = await ctx.db
+      .select({ id: teams.id })
+      .from(teams)
+      .where(and(eq(teams.slug, c.req.param('slug')), isNull(teams.deletedAt)))
+      .limit(1);
+    if (!team) throw notFoundError();
+    const body = await readJson(c);
+    if (body.storageMb !== undefined)
+      await setOverride(ctx, principal.user.id, { kind: 'team', id: team.id }, body.storageMb);
+    return c.json({ ok: true, storage: await storageOf(ctx, { kind: 'team', id: team.id }) });
   });
 
   admin.patch('/users/:id', async (c) => {
@@ -773,6 +857,11 @@ export function createApi(ctx: AppContext) {
     const body = await readJson(c);
     const [target] = await ctx.db.select().from(userTable).where(eq(userTable.id, id)).limit(1);
     if (!target) throw notFoundError();
+    // Storage limits apply to everyone, administrators included.
+    if (body.storageMb !== undefined) {
+      await setOverride(ctx, principal.user.id, { kind: 'user', id }, body.storageMb);
+      if (body.role === undefined && body.disabled === undefined) return c.json({ ok: true });
+    }
     if (ctx.config.adminEmails.includes(normalizeEmail(target.email))) {
       throw new AppError(400, 'BUILT_IN_ADMIN', {
         en: 'Administrators listed in ADMIN_EMAILS cannot be changed here.',
