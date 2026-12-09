@@ -1,6 +1,7 @@
 import { languagePreference, setLanguage, t } from '../i18n.js';
 import { api, copyText, dialog, fill, formatDateTime, formatTime, h, showError, storageMeter, toast } from '../lib.js';
 import { render, setTheme, signInUrl, state, storedTheme } from '../shell.js';
+import { cleanupForm } from './cleanup.js';
 import { webhookForm } from './webhook.js';
 
 function choice(name, current, options, onChange) {
@@ -228,6 +229,18 @@ export async function settingsPage() {
             h('p', { class: 'hint' }, t('storage.hint')),
           )
         : null,
+      state.me.canPublish
+        ? h(
+            'section',
+            { class: 'card' },
+            h('h2', { class: 'card-title' }, t('policy.title')),
+            h('p', { class: 'hint' }, t('policy.hint')),
+            cleanupForm({
+              load: () => api('/settings/cleanup'),
+              save: (body) => api('/settings/cleanup', { method: 'PUT', body }),
+            }),
+          )
+        : null,
       h(
         'section',
         { class: 'card' },
@@ -242,7 +255,7 @@ export async function settingsPage() {
   await Promise.all([loadTokens(), loadSessions()]).catch(showError);
 }
 
-const KINDS = ['share.added', 'comment.created', 'comment.replied', 'team.invited'];
+const KINDS = ['share.added', 'comment.created', 'comment.replied', 'team.invited', 'cleanup.trashed'];
 
 /** Which emails to get, and a webhook for everything. */
 function notificationsCard() {

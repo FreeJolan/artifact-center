@@ -43,6 +43,7 @@ import {
   updateArtifact,
   updateShares,
 } from '../services/artifacts';
+import { getPolicy, runCleanupPolicies, setPolicy } from '../services/cleanup';
 import { createThread, deleteComment, listOpenThreads, listThreads, reply, updateComment } from '../services/comments';
 import { createLink, deleteOldLinks, listLinks, revokeLink } from '../services/links';
 import {
@@ -492,6 +493,29 @@ export function createApi(ctx: AppContext) {
     return c.json(await testWebhook(ctx, principal, 'team', teamId));
   });
 
+  // ---------- Cleanup policies (they delete data: web sessions only) ----------
+  api.get('/settings/cleanup', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json(await getPolicy(ctx, { kind: 'user', id: principal.user.id }));
+  });
+
+  api.put('/settings/cleanup', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json(await setPolicy(ctx, principal.user.id, { kind: 'user', id: principal.user.id }, await readJson(c)));
+  });
+
+  api.get('/teams/:slug/cleanup', async (c) => {
+    const { teamId } = await teamAdmin(c);
+    return c.json(await getPolicy(ctx, { kind: 'team', id: teamId }));
+  });
+
+  api.put('/teams/:slug/cleanup', async (c) => {
+    const { principal, teamId } = await teamAdmin(c);
+    return c.json(await setPolicy(ctx, principal.user.id, { kind: 'team', id: teamId }, await readJson(c)));
+  });
+
   // ---------- Teams ----------
   // Anyone signed in lists their teams (the CLI too). Changing teams and membership widens or narrows access, so it
   // is done in the web app; leaving a team is allowed anywhere.
@@ -812,6 +836,15 @@ export function createApi(ctx: AppContext) {
     return c.json({ ok: true, settings: await setInstanceSettings(ctx, principal.user.id, await readJson(c)) });
   });
 
+  admin.get('/cleanup', async (c) => {
+    return c.json(await getPolicy(ctx, { kind: 'instance' }));
+  });
+
+  admin.put('/cleanup', async (c) => {
+    const principal = (await getPrincipal(ctx, c.req.raw.headers))!;
+    return c.json(await setPolicy(ctx, principal.user.id, { kind: 'instance' }, await readJson(c)));
+  });
+
   admin.get('/teams', async (c) => {
     const rows = await ctx.db
       .select({ id: teams.id, slug: teams.slug, name: teams.name, createdAt: teams.createdAt })
@@ -986,6 +1019,7 @@ export async function runHourlyCleanup(ctx: AppContext) {
   const links = await deleteOldLinks(ctx);
   const digest = await runNotificationDigest(ctx);
   const views = await pruneAccessLog(ctx, started + 150_000);
+  const cleanup = await runCleanupPolicies(ctx, started + 200_000);
   const reclaimed = await reclaimStorage(ctx, started + 260_000);
   return {
     uploads: removedUploads,
@@ -995,6 +1029,7 @@ export async function runHourlyCleanup(ctx: AppContext) {
     links,
     digest,
     views,
+    cleanup,
     reclaimed,
   };
 }

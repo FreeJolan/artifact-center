@@ -1900,3 +1900,29 @@ a.chip-tag:hover {
   gap: 4px 8px;
   align-items: center;
 }
+
+/* Cleanup */
+.cleanup {
+  display: grid;
+  gap: 8px;
+}
+.cleanup-rule {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px 64px;
+  gap: 8px;
+  align-items: center;
+}
+.input-number {
+  min-height: 32px;
+}
+.keep-row {
+  align-items: flex-start;
+}
+@media (max-width: 520px) {
+  .cleanup-rule {
+    grid-template-columns: 1fr 80px;
+  }
+  .cleanup-rule .muted {
+    display: none;
+  }
+}

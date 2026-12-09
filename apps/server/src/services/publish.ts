@@ -575,17 +575,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
     throw teamNotFound('');
   }
 
-  // Bytes this version adds to the artifact: content not in any earlier version of it.
   const distinct = new Map(request.files.map((file) => [file.sha256, file.size]));
-  let known = new Set<string>();
-  if (artifact) {
-    const rows = await ctx.db
-      .selectDistinct({ sha256: versionFiles.sha256 })
-      .from(versionFiles)
-      .where(and(eq(versionFiles.artifactId, artifact.id), inArray(versionFiles.sha256, [...distinct.keys()])));
-    known = new Set(rows.map((row) => row.sha256));
-  }
-  const addedBytes = [...distinct].filter(([sha]) => !known.has(sha)).reduce((total, [, size]) => total + size, 0);
   const space: Space = artifact
     ? spaceOfArtifact(artifact)
     : request.teamId
@@ -606,6 +596,18 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
     if (claimed.length === 0) throw new AlreadyCompleted();
     // One completion per space at a time, so parallel completions cannot both pass the quota check.
     await lockSpace(tx, space);
+    // Bytes this version adds to the artifact: content not in any earlier version of it. Counted with the artifact's
+    // row locked, so a cleanup removing versions at the same time cannot make the count drift.
+    let known = new Set<string>();
+    if (artifact) {
+      await tx.select({ id: artifacts.id }).from(artifacts).where(eq(artifacts.id, artifact.id)).for('update');
+      const rows = await tx
+        .selectDistinct({ sha256: versionFiles.sha256 })
+        .from(versionFiles)
+        .where(and(eq(versionFiles.artifactId, artifact.id), inArray(versionFiles.sha256, [...distinct.keys()])));
+      known = new Set(rows.map((row) => row.sha256));
+    }
+    const addedBytes = [...distinct].filter(([sha]) => !known.has(sha)).reduce((total, [, size]) => total + size, 0);
     const usage = await spaceUsage(tx, space, now, upload.id);
     if (usage + addedBytes > limit) throw quotaError(limit, space);
     if (usage + addedBytes >= limit * 0.8) {

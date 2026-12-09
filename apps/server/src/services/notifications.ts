@@ -25,6 +25,7 @@ export const EMAIL_DEFAULTS: EmailPreferences = {
   'comment.created': false,
   'comment.replied': true,
   'team.invited': true,
+  'cleanup.trashed': true,
 };
 const KINDS = Object.keys(EMAIL_DEFAULTS) as NotificationKind[];
 const EMAIL_GAP_MS = 10 * 60_000;
@@ -35,7 +36,8 @@ const FORMATS: WebhookFormat[] = ['json', 'slack', 'feishu'];
 
 export interface NotifyEvent {
   kind: NotificationKind;
-  actor: { id: string; name: string; email: string };
+  /** Who did it; null for the instance itself (cleanup). */
+  actor: { id: string; name: string; email: string } | null;
   artifact?: ArtifactRow;
   team?: { id: string; slug: string; name: string };
   comment?: { id: string; body: string; quote?: string | null };
@@ -43,6 +45,8 @@ export interface NotifyEvent {
   userIds?: string[];
   /** People to tell by address; addresses without an account get an email for shares and team invitations. */
   emails?: string[];
+  /** More for the message (cleanup: how many, after how many days, which titles, where to restore them). */
+  extra?: Data;
 }
 
 type Data = Record<string, string | number | null>;
@@ -70,6 +74,11 @@ function describe(kind: NotificationKind, data: Data): { en: string; zh: string 
       return { en: `${actor} replied in a thread on “${title}”`, zh: `${actor} 回复了「${title}」上的讨论` };
     case 'team.invited':
       return { en: `${actor} added you to the team ${team}`, zh: `${actor} 把你加入了团队 ${team}` };
+    case 'cleanup.trashed':
+      return {
+        en: `Moved to the trash after ${data.days} days without a view: ${data.titles}`,
+        zh: `超过 ${data.days} 天没人打开，已移到回收站：${data.titles}`,
+      };
   }
 }
 
@@ -167,27 +176,28 @@ export async function notify(ctx: AppContext, event: NotifyEvent): Promise<void>
     for (const row of found) ids.add(row.id);
     const known = new Set(found.map((row) => row.email));
     if (event.kind === 'share.added' || event.kind === 'team.invited') {
-      outside.push(...addresses.filter((address) => !known.has(address) && address !== event.actor.email));
+      outside.push(...addresses.filter((address) => !known.has(address) && address !== event.actor?.email));
     }
   }
-  ids.delete(event.actor.id);
+  if (event.actor) ids.delete(event.actor.id);
   const recipients = event.artifact ? await readersOf(ctx, event.artifact, [...ids]) : [...ids];
   const links = event.artifact ? artifactLinks(ctx, event.artifact.id, event.artifact.latestVersion) : null;
   const data: Data = {
-    actor: event.actor.name || event.actor.email,
+    actor: event.actor ? event.actor.name || event.actor.email : 'Artifact Center',
     title: event.artifact?.title ?? null,
     team: event.team?.name ?? null,
     teamSlug: event.team?.slug ?? null,
     quote: event.comment?.quote ? excerpt(event.comment.quote, 160) : null,
     excerpt: event.comment ? excerpt(event.comment.body) : null,
     url: links ? links.viewUrl : event.team ? `${ctx.config.appUrl}/teams/${event.team.slug}` : ctx.config.appUrl,
+    ...event.extra,
   };
   const base = {
     kind: event.kind,
     artifactId: event.artifact?.id ?? null,
     commentId: event.comment?.id ?? null,
     teamId: event.team?.id ?? null,
-    actorId: event.actor.id,
+    actorId: event.actor?.id ?? null,
     data,
   };
   const prefs = await preferencesOf(ctx, recipients);
@@ -205,13 +215,13 @@ export async function notify(ctx: AppContext, event: NotifyEvent): Promise<void>
 
   // Addresses without an account: an email now, within a daily limit per person.
   let outsideToSend: string[] = [];
-  if (outside.length && canEmail) {
+  if (outside.length && canEmail && event.actor) {
     const [sent] = await ctx.db
       .select({ n: count() })
       .from(notifications)
       .where(
         and(
-          eq(notifications.actorId, event.actor.id),
+          eq(notifications.actorId, event.actor!.id),
           isNotNull(notifications.email),
           gt(notifications.createdAt, new Date(ctx.now().getTime() - 86_400_000)),
         ),
@@ -363,7 +373,7 @@ function webhookBody(format: WebhookFormat, event: NotifyEvent, data: Data, secr
   const body = JSON.stringify({
     event: event.kind,
     occurredAt: ctx.now().toISOString(),
-    actor: { name: event.actor.name, email: event.actor.email },
+    actor: event.actor ? { name: event.actor.name, email: event.actor.email } : null,
     artifact: event.artifact ? { id: event.artifact.id, title: event.artifact.title, url: data.url } : null,
     team: event.team ? { slug: event.team.slug, name: event.team.name } : null,
     comment: event.comment

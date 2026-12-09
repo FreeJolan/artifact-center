@@ -8,10 +8,13 @@ const ICON = {
   'comment.created': 'comment',
   'comment.replied': 'comment',
   'team.invited': 'users',
+  'cleanup.trashed': 'trash',
 };
 
 function target(item) {
   if (item.kind === 'team.invited' && item.data.teamSlug) return `/teams/${item.data.teamSlug}`;
+  if (item.kind === 'cleanup.trashed')
+    return item.data.teamSlug ? `/teams/${item.data.teamSlug}?deleted=1` : '/?deleted=1';
   if (item.artifactId) return `/v/${item.artifactId}`;
   return '/';
 }
