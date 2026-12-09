@@ -39,6 +39,7 @@ import {
   updateArtifact,
   updateShares,
 } from '../services/artifacts';
+import { createThread, deleteComment, listOpenThreads, listThreads, reply, updateComment } from '../services/comments';
 import { createLink, deleteOldLinks, listLinks, revokeLink } from '../services/links';
 import { preview } from '../services/preview';
 import { completeUpload, createUpload, hashToken, putBlob } from '../services/publish';
@@ -335,6 +336,40 @@ export function createApi(ctx: AppContext) {
     const principal = await requirePrincipal(ctx, c);
     webOnly(principal);
     return c.json(await moveArtifact(ctx, principal, c.req.param('id'), await readJson(c)));
+  });
+
+  // ---------- Comments ----------
+  api.get('/artifacts/:id/comments', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    const status = c.req.query('status') === 'all' ? 'all' : 'open';
+    return c.json({ ok: true, threads: await listThreads(ctx, principal, c.req.param('id'), status) });
+  });
+
+  api.post('/artifacts/:id/comments', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    const { comment } = await createThread(ctx, principal, c.req.param('id'), await readJson(c));
+    return c.json({ ok: true, id: comment.id });
+  });
+
+  api.get('/comments', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json({ ok: true, artifacts: await listOpenThreads(ctx, principal) });
+  });
+
+  api.post('/comments/:id/replies', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    const { comment } = await reply(ctx, principal, c.req.param('id'), await readJson(c));
+    return c.json({ ok: true, id: comment.id });
+  });
+
+  api.patch('/comments/:id', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await updateComment(ctx, principal, c.req.param('id'), await readJson(c)));
+  });
+
+  api.delete('/comments/:id', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await deleteComment(ctx, principal, c.req.param('id')));
   });
 
   // ---------- Teams ----------

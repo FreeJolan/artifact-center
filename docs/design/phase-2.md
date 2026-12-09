@@ -71,7 +71,7 @@ People comment on what they read, and agents answer.
 
 A comment points at a passage of text, like the W3C TextQuoteSelector: `exact` (up to 300 characters), with up to 32 characters of `prefix` and `suffix`. It also records the page `path` within a site, the `hash` (routes and slides of single-page apps), and the `version` it was made on. A comment on a whole page has no anchor.
 
-- **Text, normalized:** whitespace is collapsed when quotes are recorded and matched. Images, canvases, videos and frames count as a placeholder (`[image: <alt>]`), so text around them still matches.
+- **Text, normalized:** whitespace is collapsed when quotes are recorded and matched. Only text counts: scripts, styles, form fields and frames are skipped, and images and other media add nothing, so a quote may run across them.
 - **Finding it again:** every occurrence of `exact` is considered and the one whose context matches best wins. Comments follow the text into later versions: the viewer finds each anchor in whatever version is shown. When the text is gone, the thread stays and the panel says the passage is no longer on the page.
 - **File previews:** in Markdown, text and code previews (drawn by the platform, not the artifact), anchors work the same way on the preview's text, with `path` set to the file.
 
@@ -83,8 +83,9 @@ A comment points at a passage of text, like the W3C TextQuoteSelector: `exact` (
   - Read and post: anyone signed in who can open the artifact; for `link` artifacts, anyone signed in to the instance.
   - Delete or resolve: the author, and the people who manage the artifact.
   - Agents read and reply through the CLI as the signed-in person.
+  - People who reach a `link` artifact only through its public link see the authors' names, not their email addresses.
 - **Bodies:** Markdown, up to 5000 characters, control characters removed. They are rendered on the platform with the preview's sanitizer and a tighter allowlist: paragraphs, emphasis, code, lists, quotes, links (http and https only, opened in a new tab). There are no images in phase 2.
-- **Limits:** 20 comments a minute per person, counted in the database so that every server instance sees them. At most 2000 comments per artifact.
+- **Limits:** 20 comments a minute per person, counted in the database so that every server instance sees them. At most 2000 comments per artifact, replies included.
 
 ### 3.3 In the page: the entry script
 

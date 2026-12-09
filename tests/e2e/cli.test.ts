@@ -151,6 +151,26 @@ describe('CLI', () => {
     expect((await ac(['deploy', 'site', '--team', 'no-such-team'])).error.code).toBe('TEAM_NOT_FOUND');
   });
 
+  it('lists comment threads and answers them as an agent', async () => {
+    const web = await signIn(h, 'dev@team.example');
+    const id = link.split('/v/')[1];
+    await h.fetch(`${base}/api/v1/artifacts/${id}/comments`, {
+      method: 'POST',
+      headers: { cookie: web, origin: base, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+      body: JSON.stringify({ body: 'Please add a chart', anchor: { exact: 'Hello', prefix: '', suffix: '' } }),
+    });
+    const open = await ac(['comments', link]);
+    const thread = open.artifacts[0].threads[0];
+    expect(thread).toMatchObject({ body: 'Please add a chart', anchor: { exact: 'Hello' } });
+    const answered = await ac(['reply', thread.id, '--text', 'Added one.'], { CLAUDECODE: '1' });
+    expect(answered.ok).toBe(true);
+    const after = (await ac(['comments'])).artifacts.find((a: any) => a.artifactId === id).threads[0];
+    expect(after.replies).toEqual([
+      expect.objectContaining({ body: 'Added one.', via: 'agent', agentName: 'Claude Code' }),
+    ]);
+    expect((await ac(['reply', thread.id])).error.code).toBe('INVALID_ARGUMENT');
+  });
+
   it('lists, inspects, deletes, restores and purges', async () => {
     const listed = await ac(['list']);
     expect(listed.artifacts.length).toBeGreaterThanOrEqual(3);
