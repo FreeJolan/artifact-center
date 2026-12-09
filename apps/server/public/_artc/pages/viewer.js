@@ -1,0 +1,253 @@
+import { t } from '../i18n.js';
+import { ApiError, api, copyText, fill, h, icon, routeLink, showError } from '../lib.js';
+import { render, signInUrl, state } from '../shell.js';
+import { visibilityChip } from './home.js';
+
+const FRAME_KINDS = new Set(['pdf', 'image', 'audio', 'video']);
+const TEXT_KINDS = new Set(['text', 'code', 'json', 'markdown', 'table']);
+const SANDBOX =
+  'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals';
+/** How long the artifact's address must stay put before the viewer's own URL follows it. */
+const PATH_SETTLE_MS = 400;
+
+/** Listeners of the page currently shown; replaced on every mount so they never pile up. */
+let mounted = null;
+
+function contentOrigin(id, version) {
+  const label = version ? `${id}-v${version}` : id;
+  return `${location.protocol}//${label}.${state.config.contentDomain}`;
+}
+
+function samePath(value) {
+  if (!value?.startsWith('/') || value.startsWith('//') || /[\s\\]/.test(value)) return '/';
+  return value;
+}
+
+function downloadUrl(url) {
+  const target = new URL(url);
+  target.searchParams.set('download', '1');
+  return target.href;
+}
+
+function problem(titleKey, bodyKey, action) {
+  render(
+    'viewer',
+    h('section', { class: 'empty' }, h('h1', {}, t(titleKey)), h('p', { class: 'muted' }, t(bodyKey)), action ?? null),
+  );
+}
+
+export async function viewerPage(id) {
+  mounted?.abort();
+  const controller = new AbortController();
+  mounted = controller;
+  const { signal } = controller;
+  // Leaving the viewer for another page ends this mount.
+  window.addEventListener('artc:leave', () => controller.abort(), { once: true, signal });
+
+  const params = new URLSearchParams(location.search);
+  const requested = params.get('v');
+  let path = samePath(params.get('path'));
+  let artifact;
+  try {
+    artifact = (await api(`/artifacts/${id}`)).artifact;
+  } catch (error) {
+    if (signal.aborted) return;
+    if (error instanceof ApiError && error.status === 404) {
+      if (!state.me?.user)
+        problem(
+          'viewer.signIn.title',
+          'viewer.signIn.body',
+          h('a', { class: 'button button-primary', href: signInUrl() }, t('nav.signIn')),
+        );
+      else
+        problem('viewer.missing.title', 'viewer.missing.body', routeLink('/', { class: 'button' }, t('notFound.home')));
+    } else showError(error);
+    return;
+  }
+  if (signal.aborted) return;
+  const version =
+    requested &&
+    Number(requested) !== artifact.latestVersion &&
+    artifact.versions.some((v) => String(v.number) === requested)
+      ? Number(requested)
+      : null;
+  const shownVersion = version ?? artifact.latestVersion;
+  // Each version of a file artifact may hold a different kind of file.
+  const file = version ? (artifact.versions.find((v) => v.number === version)?.file ?? null) : artifact.file;
+
+  const setQuery = (changes) => {
+    const query = new URLSearchParams(location.search);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null || value === '/') query.delete(key);
+      else query.set(key, value);
+    }
+    const search = query.toString();
+    const next = `${location.pathname}${search ? `?${search}` : ''}${location.hash}`;
+    if (next !== `${location.pathname}${location.search}${location.hash}`) history.replaceState(null, '', next);
+  };
+
+  const versionSelect =
+    artifact.canSeeHistory && artifact.versions.length > 1
+      ? h(
+          'select',
+          {
+            class: 'select select-small',
+            'aria-label': t('viewer.version'),
+            onchange: (event) => {
+              const value = Number(event.target.value);
+              setQuery({ v: value === artifact.latestVersion ? null : String(value), path: null });
+              viewerPage(id);
+            },
+          },
+          artifact.versions.map((v) =>
+            h(
+              'option',
+              { value: v.number, selected: v.number === shownVersion },
+              v.number === artifact.latestVersion ? t('viewer.latestVersion', { number: v.number }) : `v${v.number}`,
+            ),
+          ),
+        )
+      : h('span', { class: 'chip chip-quiet' }, `v${shownVersion}`);
+
+  const directUrl = version ? artifact.versions.find((v) => v.number === version)?.versionUrl : artifact.url;
+  const isFile = artifact.kind === 'file';
+  const toolbar = h(
+    'div',
+    { class: 'viewer-bar' },
+    state.me?.user
+      ? routeLink(
+          artifact.isOwner ? `/#${id}` : '/shared',
+          { class: 'icon-button', 'aria-label': t('viewer.back'), title: t('viewer.back') },
+          icon('back'),
+        )
+      : null,
+    h(
+      'div',
+      { class: 'viewer-title' },
+      h('h1', {}, artifact.title),
+      artifact.owner?.name ? h('span', { class: 'muted viewer-owner' }, artifact.owner.name) : null,
+    ),
+    visibilityChip(artifact),
+    versionSelect,
+    h(
+      'div',
+      { class: 'viewer-actions' },
+      h(
+        'button',
+        { class: 'button button-small', type: 'button', onclick: () => copyText(location.href) },
+        icon('copy'),
+        h('span', { class: 'hide-narrow' }, t('viewer.copyLink')),
+      ),
+      isFile
+        ? h(
+            'a',
+            { class: 'button button-small', href: downloadUrl(directUrl), rel: 'noopener noreferrer' },
+            icon('download'),
+            h('span', { class: 'hide-narrow' }, t('viewer.download')),
+          )
+        : null,
+      h(
+        'a',
+        { class: 'button button-small', href: directUrl, target: '_blank', rel: 'noopener noreferrer' },
+        icon('external'),
+        h('span', { class: 'hide-narrow' }, t('viewer.openDirect')),
+      ),
+      artifact.isOwner ? routeLink(`/#${id}`, { class: 'button button-small' }, t('viewer.manage')) : null,
+    ),
+  );
+
+  const stage = h('div', { class: 'viewer-stage' });
+  render('viewer', h('div', { class: 'viewer' }, toolbar, stage));
+
+  const kind = artifact.kind === 'site' ? 'site' : (file?.previewKind ?? (file?.maybeText ? 'text' : null));
+  if (kind === 'site' || FRAME_KINDS.has(kind)) {
+    let settle = 0;
+    signal.addEventListener('abort', () => clearTimeout(settle));
+    mountFrame(stage, artifact, version, kind, kind === 'site' ? path : '/', signal, (newPath) => {
+      // Pages may change their address many times a second (scroll spies, maps); browsers throttle history
+      // updates, so follow only the address the page settles on.
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        const next = samePath(newPath);
+        if (next === path) return;
+        path = next;
+        setQuery({ path });
+      }, PATH_SETTLE_MS);
+    });
+  } else if (TEXT_KINDS.has(kind) || kind === 'zip') {
+    stage.classList.add('viewer-stage-doc');
+    stage.append(h('p', { class: 'muted panel-loading' }, t('loading')));
+    try {
+      const { renderPreview } = await import('../preview.js');
+      const data = await api(
+        `/artifacts/${id}/preview?mode=${kind === 'zip' ? 'zip' : 'text'}${version ? `&v=${version}` : ''}`,
+      );
+      if (signal.aborted) return;
+      fill(stage, await renderPreview(data.kind ?? kind, data, downloadUrl(directUrl)));
+    } catch (error) {
+      if (signal.aborted) return;
+      fill(stage, downloadCard(artifact, file, directUrl));
+      if (!(error instanceof ApiError && error.code === 'NOT_TEXT')) showError(error);
+    }
+  } else {
+    stage.classList.add('viewer-stage-doc');
+    stage.append(downloadCard(artifact, file, directUrl));
+  }
+}
+
+function downloadCard(artifact, file, url) {
+  return h(
+    'div',
+    { class: 'download-card' },
+    h(
+      'span',
+      { class: 'kind kind-file kind-large' },
+      (/\.([a-z0-9]{1,6})$/i.exec(file?.path ?? '')?.[1] ?? 'FILE').toUpperCase(),
+    ),
+    h('p', { class: 'download-name' }, file?.path ?? artifact.title),
+    h('p', { class: 'muted' }, t('viewer.noPreview')),
+    h(
+      'a',
+      { class: 'button button-primary', href: downloadUrl(url), rel: 'noopener noreferrer' },
+      icon('download'),
+      t('viewer.download'),
+    ),
+  );
+}
+
+/**
+ * Embeds the artifact from its own origin. Public latest versions load directly; everything else goes through the
+ * platform's /embed page, which checks access and hands the content host a one-time token.
+ */
+function mountFrame(stage, artifact, version, kind, path, signal, onNavigate) {
+  const origin = contentOrigin(artifact.id, version);
+  const isPublic = artifact.visibility === 'link' && version === null;
+  const query = new URLSearchParams({ path });
+  if (version) query.set('v', String(version));
+  const src = isPublic ? `${origin}${path}` : `/embed/${artifact.id}?${query}`;
+  const frame = document.createElement('iframe');
+  frame.className = 'viewer-frame';
+  frame.title = artifact.title;
+  // Browsers refuse to run their PDF viewer in a sandboxed frame. A PDF file is served as application/pdf with
+  // nosniff from its own origin, and cannot navigate this page, so it goes without the sandbox; everything else
+  // (sites, images that may be SVG, media) keeps it.
+  if (kind !== 'pdf') frame.setAttribute('sandbox', SANDBOX);
+  frame.setAttribute('allow', 'clipboard-write; fullscreen');
+  frame.setAttribute('referrerpolicy', 'no-referrer');
+  frame.src = src;
+  stage.append(frame);
+
+  const hello = () => frame.contentWindow?.postMessage({ ns: 'artc', type: 'hello' }, origin);
+  frame.addEventListener('load', hello, { signal });
+  window.addEventListener(
+    'message',
+    (event) => {
+      if (event.source !== frame.contentWindow || event.origin !== origin) return;
+      const data = event.data;
+      if (data?.ns !== 'artc') return;
+      if (data.type === 'loaded') hello();
+      if ((data.type === 'ready' || data.type === 'location') && typeof data.path === 'string') onNavigate(data.path);
+    },
+    { signal },
+  );
+}

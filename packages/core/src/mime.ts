@@ -53,7 +53,7 @@ const TYPES: Readonly<Record<string, string>> = {
 export type PreviewKind = 'pdf' | 'image' | 'audio' | 'video' | 'text' | 'code' | 'json' | 'markdown' | 'table' | 'zip';
 
 /** File extensions mapped to highlight.js language names. */
-const CODE_LANGUAGES: Readonly<Record<string, string>> = {
+export const CODE_LANGUAGES: Readonly<Record<string, string>> = {
   js: 'javascript',
   mjs: 'javascript',
   cjs: 'javascript',

@@ -7,11 +7,16 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "auth:generate": "auth generate --config auth.generate.ts --output ../../packages/db/src/schema/auth.ts --yes && biome format --write ../../packages/db/src/schema/auth.ts"
+    "auth:generate": "auth generate --config auth.generate.ts --output ../../packages/db/src/schema/auth.ts --yes && biome format --write ../../packages/db/src/schema/auth.ts",
+    "build": "node build-web.mjs"
   },
   "devDependencies": {
     "@types/pg": "8.23.1",
-    "auth": "1.7.30"
+    "auth": "1.7.30",
+    "dompurify": "3.5.1",
+    "esbuild": "0.28.2",
+    "highlight.js": "11.12.0",
+    "marked": "18.4.1"
   },
   "dependencies": {
     "@artifact-center/core": "workspace:*",

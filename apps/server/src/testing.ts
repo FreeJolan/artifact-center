@@ -166,7 +166,7 @@ export async function publish(
     const data = Buffer.from(content);
     return { path, size: data.length, sha256: sha256(data) };
   });
-  const created = await h.fetch(`${APP}/api/v1/uploads`, {
+  const created = await h.fetch(`${h.appUrl}/api/v1/uploads`, {
     method: 'POST',
     headers: { ...auth, 'content-type': 'application/json' },
     body: JSON.stringify({ kind: options.kind ?? 'site', files: manifest, ...options }),
@@ -182,7 +182,10 @@ export async function publish(
     });
     if (!put.ok) return { status: put.status, body: (await put.json()) as unknown };
   }
-  const completed = await h.fetch(`${APP}/api/v1/uploads/${plan.uploadId}/complete`, { method: 'POST', headers: auth });
+  const completed = await h.fetch(`${h.appUrl}/api/v1/uploads/${plan.uploadId}/complete`, {
+    method: 'POST',
+    headers: auth,
+  });
   return {
     status: completed.status,
     body: (await completed.json()) as Record<string, any>,

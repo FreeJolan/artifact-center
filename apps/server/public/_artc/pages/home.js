@@ -1,0 +1,600 @@
+import { t } from '../i18n.js';
+import {
+  api,
+  clear,
+  copyText,
+  dialog,
+  fill,
+  formatBytes,
+  formatDateTime,
+  formatTime,
+  h,
+  icon,
+  navigate,
+  showError,
+  toast,
+} from '../lib.js';
+import { render, signInUrl, state } from '../shell.js';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function installCommand() {
+  return `curl -fsSL ${location.origin}/skill/install.sh | sh`;
+}
+
+function commandBox(command) {
+  return h(
+    'div',
+    { class: 'command' },
+    h('code', { class: 'command-text' }, command),
+    h(
+      'button',
+      {
+        class: 'icon-button',
+        type: 'button',
+        'aria-label': t('copy'),
+        title: t('copy'),
+        onclick: () => copyText(command),
+      },
+      icon('copy'),
+    ),
+  );
+}
+
+function landing() {
+  render(
+    'home',
+    h(
+      'section',
+      { class: 'landing' },
+      h('h1', { class: 'landing-title' }, t('landing.title')),
+      h('p', { class: 'landing-lede' }, t('landing.lede')),
+      h(
+        'ol',
+        { class: 'steps' },
+        h('li', {}, h('strong', {}, t('landing.step1')), commandBox(installCommand())),
+        h('li', {}, h('strong', {}, t('landing.step2')), h('p', { class: 'quote' }, t('landing.prompt'))),
+        h('li', {}, h('strong', {}, t('landing.step3')), h('p', { class: 'muted' }, t('landing.step3Body'))),
+      ),
+      h('a', { class: 'button button-primary', href: signInUrl('/') }, t('nav.signIn')),
+    ),
+  );
+}
+
+function kindLabel(item) {
+  if (item.kind === 'site') return t('kind.site');
+  const name = item.title ?? '';
+  const ext = /\.([a-z0-9]{1,6})$/i.exec(item.file?.path ?? name)?.[1];
+  return ext ? ext.toUpperCase() : t('kind.file');
+}
+
+export function visibilityChip(item) {
+  if (item.blocked) return h('span', { class: 'chip chip-danger' }, t('visibility.blocked'));
+  if (item.visibility === 'link') return h('span', { class: 'chip chip-link' }, icon('globe'), t('visibility.link'));
+  return h('span', { class: 'chip' }, icon('lock'), t('visibility.private'));
+}
+
+export async function homePage(scope) {
+  if (!state.me?.user) {
+    if (scope === 'shared') location.replace(signInUrl('/shared'));
+    else landing();
+    return;
+  }
+  const params = new URLSearchParams(location.search);
+  const showDeleted = scope === 'mine' && params.get('deleted') === '1';
+  const list = h('div', { class: 'list', role: 'list' });
+  const panel = h('aside', { class: 'panel', 'aria-label': t('detail.label'), hidden: true });
+  const search = h('input', {
+    class: 'input search-input',
+    type: 'search',
+    id: 'artifact-search',
+    placeholder: t('list.search'),
+    'aria-label': t('list.search'),
+  });
+  let items = [];
+  let nextCursor = null;
+
+  const tabs =
+    scope === 'mine'
+      ? h(
+          'div',
+          { class: 'tabs', role: 'tablist' },
+          h(
+            'a',
+            {
+              class: `tab${showDeleted ? '' : ' is-active'}`,
+              href: '/',
+              role: 'tab',
+              'aria-selected': String(!showDeleted),
+              onclick: (e) => {
+                e.preventDefault();
+                navigate('/');
+              },
+            },
+            t('list.current'),
+          ),
+          h(
+            'a',
+            {
+              class: `tab${showDeleted ? ' is-active' : ''}`,
+              href: '/?deleted=1',
+              role: 'tab',
+              'aria-selected': String(showDeleted),
+              onclick: (e) => {
+                e.preventDefault();
+                navigate('/?deleted=1');
+              },
+            },
+            t('list.deleted'),
+          ),
+        )
+      : null;
+
+  const more = h('button', { class: 'button button-plain list-more', type: 'button', hidden: true }, t('list.more'));
+
+  render(
+    scope === 'mine' ? 'home' : 'shared',
+    h(
+      'div',
+      { class: 'workspace' },
+      h(
+        'section',
+        { class: 'workspace-list' },
+        h(
+          'div',
+          { class: 'list-head' },
+          h('h1', { class: 'page-title' }, scope === 'mine' ? t('nav.mine') : t('nav.shared')),
+          h('label', { class: 'search' }, icon('search'), search),
+        ),
+        tabs,
+        list,
+        more,
+      ),
+      panel,
+    ),
+  );
+
+  const draw = () => {
+    const query = search.value.trim().toLowerCase();
+    const shown = items.filter((item) => !query || item.title.toLowerCase().includes(query) || item.id.includes(query));
+    clear(list);
+    if (items.length === 0) {
+      list.append(emptyState(scope, showDeleted));
+      return;
+    }
+    if (shown.length === 0) {
+      list.append(h('p', { class: 'muted list-empty' }, t('list.noMatch')));
+      return;
+    }
+    const selected = location.hash.slice(1);
+    for (const item of shown) {
+      const row = h(
+        'button',
+        {
+          class: `row${item.id === selected ? ' is-selected' : ''}`,
+          type: 'button',
+          role: 'listitem',
+          onclick: () => select(item.id),
+        },
+        h('span', { class: `kind kind-${item.kind}` }, kindLabel(item)),
+        h(
+          'span',
+          { class: 'row-main' },
+          h('span', { class: 'row-title' }, item.title),
+          scope === 'shared' && item.owner
+            ? h('span', { class: 'row-sub' }, t('list.by', { name: item.owner.name || item.owner.email }))
+            : null,
+        ),
+        visibilityChip(item),
+        h('span', { class: 'row-meta' }, `v${item.latestVersion}`),
+        h(
+          'time',
+          { class: 'row-meta row-time', datetime: item.updatedAt, title: formatDateTime(item.updatedAt) },
+          formatTime(item.updatedAt),
+        ),
+      );
+      list.append(row);
+    }
+  };
+
+  const load = async (cursor) => {
+    const query = new URLSearchParams(
+      scope === 'shared' ? { scope: 'shared' } : showDeleted ? { deleted: '1' } : { scope: 'mine' },
+    );
+    if (cursor) query.set('cursor', cursor);
+    const result = await api(`/artifacts?${query}`);
+    items = cursor ? [...items, ...result.artifacts] : result.artifacts;
+    nextCursor = result.nextCursor;
+    more.hidden = !nextCursor;
+    draw();
+  };
+
+  // Applies a change made in the detail panel to the loaded rows, keeping pages loaded with "Show more".
+  const applyChange = (id, next) => {
+    const index = items.findIndex((item) => item.id === id);
+    const belongs = next && Boolean(next.deletedAt) === showDeleted;
+    if (index !== -1 && !belongs) items.splice(index, 1);
+    else if (index !== -1) items[index] = next;
+    else if (belongs) items.unshift(next);
+    items.sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? 1 : -1) : a.updatedAt < b.updatedAt ? 1 : -1));
+    draw();
+  };
+
+  const closePanel = () => {
+    delete panel.dataset.artifact;
+    panel.hidden = true;
+    draw();
+  };
+
+  const select = (id) => {
+    history.replaceState(null, '', `${location.pathname}${location.search}#${id}`);
+    draw();
+    openDetail(id, panel, {
+      onChange: (next) => applyChange(id, next),
+      onClose: () => {
+        history.replaceState(null, '', `${location.pathname}${location.search}`);
+        closePanel();
+      },
+    });
+  };
+
+  const leave = new AbortController();
+  window.addEventListener('artc:leave', () => leave.abort(), { once: true });
+  // Back and forward between /#<id> entries change only the fragment.
+  window.addEventListener(
+    'hashchange',
+    () => {
+      const id = location.hash.slice(1);
+      if (/^[0-9a-hjkmnp-tv-z]{12}$/.test(id) && scope === 'mine') select(id);
+      else if (!id) closePanel();
+    },
+    { signal: leave.signal },
+  );
+
+  search.addEventListener('input', draw);
+  more.addEventListener('click', () => load(nextCursor).catch(showError));
+  try {
+    await load();
+  } catch (error) {
+    showError(error);
+  }
+  const initial = location.hash.slice(1);
+  if (/^[0-9a-hjkmnp-tv-z]{12}$/.test(initial) && scope === 'mine') select(initial);
+}
+
+function emptyState(scope, deleted) {
+  if (scope === 'shared')
+    return h(
+      'div',
+      { class: 'empty' },
+      h('h2', {}, t('empty.shared.title')),
+      h('p', { class: 'muted' }, t('empty.shared.body')),
+    );
+  if (deleted) return h('div', { class: 'empty' }, h('h2', {}, t('empty.deleted.title')));
+  return h(
+    'div',
+    { class: 'empty' },
+    h('h2', {}, t('empty.mine.title')),
+    h('p', { class: 'muted' }, t('empty.mine.body')),
+    commandBox(installCommand()),
+    h('p', { class: 'quote' }, t('landing.prompt')),
+  );
+}
+
+/** The detail panel for one artifact the user owns. */
+async function openDetail(id, panel, { onChange, onClose }) {
+  panel.hidden = false;
+  panel.dataset.artifact = id;
+  // Rows can be clicked faster than details load: only the latest selection may draw into the panel.
+  const current = () => panel.dataset.artifact === id;
+  fill(panel, h('p', { class: 'muted panel-loading' }, t('loading')));
+  let artifact;
+  try {
+    artifact = (await api(`/artifacts/${id}`)).artifact;
+  } catch (error) {
+    if (!current()) return;
+    showError(error);
+    onClose();
+    return;
+  }
+  if (!current()) return;
+  const refresh = async (next) => {
+    artifact = next ?? (await api(`/artifacts/${id}`)).artifact;
+    onChange(artifact);
+    if (current()) draw();
+  };
+  const run = async (fn, success) => {
+    try {
+      const result = await fn();
+      if (success) toast(success);
+      await refresh(result?.artifact);
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const draw = () => {
+    const deleted = Boolean(artifact.deletedAt);
+    const close = h(
+      'button',
+      { class: 'icon-button panel-close', type: 'button', 'aria-label': t('close'), onclick: onClose },
+      icon('close'),
+    );
+    const titleInput = h('input', {
+      class: 'input',
+      id: 'detail-title',
+      value: artifact.title,
+      maxlength: 120,
+      disabled: deleted,
+    });
+    const saveTitle = h('button', { class: 'button button-small', type: 'button', hidden: true }, t('save'));
+    titleInput.addEventListener('input', () => {
+      saveTitle.hidden = titleInput.value.trim() === artifact.title || !titleInput.value.trim();
+    });
+    saveTitle.addEventListener('click', () =>
+      run(() => api(`/artifacts/${id}`, { method: 'PATCH', body: { title: titleInput.value.trim() } }), t('saved')),
+    );
+
+    const links = h(
+      'div',
+      { class: 'link-actions' },
+      h('a', { class: 'button button-primary button-small', href: artifact.viewUrl }, t('detail.open')),
+      h(
+        'button',
+        { class: 'button button-small', type: 'button', onclick: () => copyText(artifact.viewUrl) },
+        icon('copy'),
+        t('detail.copyView'),
+      ),
+      h(
+        'button',
+        { class: 'button button-small', type: 'button', onclick: () => copyText(artifact.url) },
+        icon('link'),
+        t('detail.copyDirect'),
+      ),
+    );
+
+    const visibility = h(
+      'fieldset',
+      { class: 'segmented', disabled: deleted },
+      h('legend', { class: 'label' }, t('detail.visibility')),
+      ...['private', 'link'].map((value) =>
+        h(
+          'label',
+          { class: `segment${artifact.visibility === value ? ' is-active' : ''}` },
+          h('input', {
+            type: 'radio',
+            name: 'visibility',
+            value,
+            checked: artifact.visibility === value,
+            onchange: () => changeVisibility(value),
+          }),
+          value === 'private' ? t('visibility.private') : t('visibility.link'),
+        ),
+      ),
+      h('p', { class: 'hint' }, t(artifact.visibility === 'link' ? 'detail.linkHint' : 'detail.privateHint')),
+    );
+
+    const changeVisibility = async (value) => {
+      if (value === 'link') {
+        const ok = await dialog({
+          title: t('detail.widenTitle'),
+          body: h('p', {}, t('detail.widenBody')),
+          buttons: [
+            { label: t('cancel'), value: false },
+            { label: t('detail.widenConfirm'), value: true, kind: 'primary' },
+          ],
+        });
+        if (!ok) {
+          draw();
+          return;
+        }
+      }
+      await run(() => api(`/artifacts/${id}`, { method: 'PATCH', body: { visibility: value } }), t('saved'));
+    };
+
+    const shareInput = h('input', {
+      class: 'input',
+      type: 'email',
+      id: 'share-email',
+      placeholder: 'name@example.com',
+      disabled: deleted,
+      'aria-label': t('detail.shareAdd'),
+    });
+    const addShare = async () => {
+      const emails = shareInput.value
+        .split(/[\s,;]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      const invalid = emails.filter((email) => !EMAIL_RE.test(email));
+      if (emails.length === 0) return;
+      if (invalid.length) {
+        toast(t('detail.shareInvalid', { emails: invalid.join(', ') }), 'error');
+        return;
+      }
+      shareInput.value = '';
+      await run(() => api(`/artifacts/${id}/shares`, { method: 'POST', body: { add: emails } }), t('detail.shared'));
+    };
+    shareInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        addShare();
+      }
+    });
+    const shares = h(
+      'div',
+      { class: 'section' },
+      h('h3', { class: 'section-title' }, t('detail.shares')),
+      h('p', { class: 'hint' }, t('detail.sharesHint')),
+      h(
+        'ul',
+        { class: 'chips' },
+        (artifact.shares ?? []).map((email) =>
+          h(
+            'li',
+            { class: 'chip chip-person' },
+            email,
+            deleted
+              ? null
+              : h(
+                  'button',
+                  {
+                    class: 'chip-remove',
+                    type: 'button',
+                    'aria-label': t('detail.shareRemove', { email }),
+                    onclick: () =>
+                      run(
+                        () => api(`/artifacts/${id}/shares`, { method: 'POST', body: { remove: [email] } }),
+                        t('saved'),
+                      ),
+                  },
+                  icon('close'),
+                ),
+          ),
+        ),
+      ),
+      deleted
+        ? null
+        : h(
+            'div',
+            { class: 'field-row' },
+            shareInput,
+            h('button', { class: 'button button-small', type: 'button', onclick: addShare }, t('detail.shareAdd')),
+          ),
+    );
+
+    const versions = h(
+      'div',
+      { class: 'section' },
+      h('h3', { class: 'section-title' }, t('detail.versions')),
+      h(
+        'ol',
+        { class: 'versions' },
+        artifact.versions.map((version) =>
+          h(
+            'li',
+            { class: 'version' },
+            h('span', { class: 'version-number' }, `v${version.number}`),
+            h(
+              'span',
+              { class: 'version-meta' },
+              h('time', { datetime: version.createdAt }, formatDateTime(version.createdAt)),
+              ` · ${t('detail.files', { count: version.fileCount })} · ${formatBytes(version.totalBytes)}`,
+              version.restoredFrom ? ` · ${t('detail.restoredFrom', { number: version.restoredFrom })}` : '',
+            ),
+            h(
+              'span',
+              { class: 'version-actions' },
+              h(
+                'button',
+                {
+                  class: 'icon-button',
+                  type: 'button',
+                  title: t('detail.copyVersion'),
+                  'aria-label': t('detail.copyVersion'),
+                  onclick: () => copyText(version.versionUrl),
+                },
+                icon('copy'),
+              ),
+              version.number === artifact.latestVersion || deleted
+                ? h(
+                    'span',
+                    { class: 'chip chip-quiet' },
+                    version.number === artifact.latestVersion ? t('detail.latest') : '',
+                  )
+                : h(
+                    'button',
+                    {
+                      class: 'button button-small button-plain',
+                      type: 'button',
+                      onclick: () =>
+                        run(
+                          () => api(`/artifacts/${id}/rollback`, { method: 'POST', body: { version: version.number } }),
+                          t('detail.rolledBack'),
+                        ),
+                    },
+                    t('detail.rollback'),
+                  ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    const danger = h(
+      'div',
+      { class: 'section section-danger' },
+      deleted
+        ? [
+            h(
+              'button',
+              {
+                class: 'button',
+                type: 'button',
+                onclick: () => run(() => api(`/artifacts/${id}/restore`, { method: 'POST' }), t('detail.restored')),
+              },
+              t('detail.restore'),
+            ),
+            h('button', { class: 'button button-danger', type: 'button', onclick: () => purge() }, t('detail.purge')),
+          ]
+        : h(
+            'button',
+            { class: 'button button-danger-quiet', type: 'button', onclick: () => remove() },
+            t('detail.delete'),
+          ),
+    );
+
+    const remove = async () => {
+      try {
+        await api(`/artifacts/${id}`, { method: 'DELETE' });
+        toast(t('detail.deleted'));
+        onClose();
+        onChange(null);
+      } catch (error) {
+        showError(error);
+      }
+    };
+    const purge = async () => {
+      const input = h('input', {
+        class: 'input',
+        id: 'purge-confirm',
+        autocomplete: 'off',
+        'aria-label': t('detail.purgeType', { id }),
+      });
+      const ok = await dialog({
+        title: t('detail.purgeTitle'),
+        body: [
+          h('p', {}, t('detail.purgeBody')),
+          h('label', { class: 'label', for: 'purge-confirm' }, t('detail.purgeType', { id })),
+          input,
+        ],
+        buttons: [
+          { label: t('cancel'), value: null },
+          { label: t('detail.purge'), value: () => input.value.trim(), kind: 'danger' },
+        ],
+      });
+      if (!ok) return;
+      try {
+        await api(`/artifacts/${id}/purge`, { method: 'POST', body: { confirm: ok } });
+        toast(t('detail.purged'));
+        onClose();
+        onChange(null);
+      } catch (error) {
+        showError(error);
+      }
+    };
+
+    fill(
+      panel,
+      h('div', { class: 'panel-head' }, h('label', { class: 'label', for: 'detail-title' }, t('detail.title')), close),
+      h('div', { class: 'field-row' }, titleInput, saveTitle),
+      deleted ? h('p', { class: 'notice notice-warning' }, t('detail.deletedNotice')) : null,
+      artifact.blocked ? h('p', { class: 'notice notice-error' }, t('detail.blockedNotice')) : null,
+      deleted ? null : links,
+      visibility,
+      shares,
+      versions,
+      danger,
+    );
+  };
+  draw();
+}

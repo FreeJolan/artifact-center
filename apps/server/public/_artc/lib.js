@@ -1,0 +1,269 @@
+// Shared helpers for the web app: API calls, DOM building, dialogs, toasts and formatting.
+import { locale, t } from './i18n.js';
+
+export class ApiError extends Error {
+  constructor(status, code, message, details) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+/** Calls the platform API. Writes send the Origin automatically (same-origin fetch); errors become ApiError. */
+export async function api(path, { method = 'GET', body, base = '/api/v1' } = {}) {
+  const headers = { accept: 'application/json', 'accept-language': locale() };
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  let response;
+  try {
+    response = await fetch(`${base}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'same-origin',
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', t('error.network'));
+  }
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok || data?.ok === false) {
+    const error = data?.error ?? {};
+    throw new ApiError(
+      response.status,
+      error.code ?? `HTTP_${response.status}`,
+      error.message ?? data?.message ?? t('error.generic'),
+      error.details,
+    );
+  }
+  return data ?? {};
+}
+
+/**
+ * Builds an element. `attrs` keys starting with `on` attach listeners; `class` sets className; other keys become
+ * attributes (booleans toggle them). Children may be strings, nodes, arrays, or null. Text is never parsed as HTML.
+ */
+export function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs ?? {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith('on') && typeof value === 'function') el.addEventListener(key.slice(2).toLowerCase(), value);
+    else if (key === 'class') el.className = value;
+    else if (key === 'dataset') Object.assign(el.dataset, value);
+    else if (value === true) el.setAttribute(key, '');
+    else el.setAttribute(key, String(value));
+  }
+  append(el, children);
+  return el;
+}
+
+export function append(parent, children) {
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    parent.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return parent;
+}
+
+/** Replaces an element's children, skipping null, undefined and false like h() does. */
+export function fill(el, ...children) {
+  el.replaceChildren();
+  return append(el, children);
+}
+
+export function clear(el) {
+  while (el.firstChild) el.firstChild.remove();
+  return el;
+}
+
+/** A small inline SVG icon from a fixed set (no user data). */
+const ICONS = {
+  copy: 'M8 8h11v11H8zM5 16H4V4h12v1',
+  external: 'M14 4h6v6M20 4l-9 9M18 13v7H4V6h7',
+  close: 'M6 6l12 12M18 6L6 18',
+  back: 'M15 18l-6-6 6-6',
+  search: 'M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM20 20l-4-4',
+  lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
+  link: 'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
+  users: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19c0-3 3-5 6-5s6 2 6 5M16 5a3 3 0 0 1 0 6M18 14c2 1 3 2.5 3 5',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  menu: 'M4 7h16M4 12h16M4 17h16',
+  globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+};
+
+export function icon(name, label) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'icon');
+  if (label) {
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', label);
+  } else svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ICONS[name] ?? '');
+  svg.append(path);
+  return svg;
+}
+
+let toastTimer;
+export function toast(message, kind = 'info') {
+  let el = document.getElementById('toast');
+  if (!el) {
+    el = h('div', { id: 'toast', role: 'status', 'aria-live': 'polite' });
+    document.body.append(el);
+  }
+  el.className = `toast toast-${kind} toast-visible`;
+  el.textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('toast-visible'), kind === 'error' ? 6000 : 2800);
+}
+
+export function showError(error) {
+  toast(error instanceof ApiError ? error.message : t('error.generic'), 'error');
+}
+
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(t('copied'));
+  } catch {
+    // Fall back to a selectable prompt-free dialog when the clipboard is unavailable.
+    await dialog({
+      title: t('copy.manual'),
+      body: h('input', { class: 'input', value: text, readonly: true, onfocus: (e) => e.target.select() }),
+    });
+  }
+}
+
+/**
+ * A modal dialog. Resolves with the value of the button clicked, or null when dismissed.
+ * `buttons`: [{ label, value, kind: 'primary' | 'danger' | 'plain', disabled }]
+ */
+export function dialog({ title, body, buttons = [{ label: t('close'), value: null, kind: 'plain' }], onOpen }) {
+  return new Promise((resolve) => {
+    const previous = document.activeElement;
+    const close = (value) => {
+      overlay.remove();
+      document.removeEventListener('keydown', onKey);
+      if (previous instanceof HTMLElement) previous.focus();
+      resolve(value);
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') close(null);
+    };
+    const footer = h(
+      'div',
+      { class: 'dialog-actions' },
+      buttons.map((button) =>
+        h(
+          'button',
+          {
+            class: `button button-${button.kind ?? 'plain'}`,
+            type: 'button',
+            disabled: button.disabled,
+            onclick: () => close(typeof button.value === 'function' ? button.value() : button.value),
+            dataset: { value: String(button.value ?? '') },
+          },
+          button.label,
+        ),
+      ),
+    );
+    const box = h(
+      'div',
+      { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dialog-title' },
+      h('h2', { id: 'dialog-title', class: 'dialog-title' }, title),
+      h('div', { class: 'dialog-body' }, body ?? null),
+      footer,
+    );
+    const overlay = h(
+      'div',
+      { class: 'overlay', onmousedown: (event) => event.target === overlay && close(null) },
+      box,
+    );
+    document.body.append(overlay);
+    document.addEventListener('keydown', onKey);
+    onOpen?.(box, footer, close);
+    (
+      box.querySelector('input, textarea, select') ?? footer.querySelector('.button-primary, .button-danger, .button')
+    )?.focus();
+  });
+}
+
+export function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KiB', 'MiB', 'GiB', 'TiB'];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+}
+
+export function formatTime(iso) {
+  const date = new Date(iso);
+  const diff = (Date.now() - date.getTime()) / 1000;
+  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });
+  if (diff < 60) return rtf.format(0, 'second');
+  if (diff < 3600) return rtf.format(-Math.round(diff / 60), 'minute');
+  if (diff < 86400) return rtf.format(-Math.round(diff / 3600), 'hour');
+  if (diff < 86400 * 7) return rtf.format(-Math.round(diff / 86400), 'day');
+  return date.toLocaleDateString(locale(), { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+export function formatDateTime(iso) {
+  return new Date(iso).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** Marks the popstate event that navigate() sends, so the app renders even when only the fragment changed. */
+export const NAVIGATE = 'artc:navigate';
+
+export function navigate(path) {
+  history.pushState(null, '', path);
+  window.dispatchEvent(new PopStateEvent('popstate', { state: NAVIGATE }));
+}
+
+/** Makes plain links navigate inside the app without a reload. */
+export function routeLink(href, attrs, ...children) {
+  return h(
+    'a',
+    {
+      ...attrs,
+      href,
+      onclick: (event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+        event.preventDefault();
+        navigate(href);
+      },
+    },
+    ...children,
+  );
+}
+
+export function initials(name, email) {
+  const source = (name || email || '?').trim();
+  return source.slice(0, 1).toUpperCase();
+}
+
+export function avatar(user, size = 'md') {
+  const letter = h(
+    'span',
+    { class: `avatar avatar-${size}`, 'aria-hidden': 'true' },
+    initials(user?.name, user?.email),
+  );
+  if (!user?.image) return letter;
+  const img = h('img', {
+    class: `avatar avatar-${size}`,
+    src: user.image,
+    alt: '',
+    referrerpolicy: 'no-referrer',
+    loading: 'lazy',
+  });
+  img.addEventListener('error', () => img.replaceWith(letter));
+  return img;
+}
