@@ -245,3 +245,26 @@ describe('cron', () => {
     expect((await res.json()) as any).toMatchObject({ ok: true, uploads: expect.any(Number) });
   });
 });
+
+describe('server timing', () => {
+  it('reports the time spent in the app, the database and storage', async () => {
+    const h = await createHarness();
+    try {
+      const token = await cliToken(h, await signIn(h, 'timing@team.example'));
+      const { body } = await publish(
+        h,
+        token,
+        { 'index.html': '<!doctype html><title>T</title>' },
+        { visibility: 'link' },
+      );
+      const response = await h.fetch(contentUrl(body.artifactId, '/'), { headers: navigate });
+      expect(response.status).toBe(200);
+      const timing = response.headers.get('server-timing') ?? '';
+      expect(timing).toMatch(/^app;dur=\d+\.\d/);
+      expect(timing).toMatch(/storage;dur=\d+\.\d/);
+      expect((await h.fetch(`${h.appUrl}/healthz`)).headers.get('server-timing')).toMatch(/^app;dur=/);
+    } finally {
+      await h.close();
+    }
+  });
+});

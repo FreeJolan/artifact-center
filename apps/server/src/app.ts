@@ -8,6 +8,7 @@ import type { AppContext } from './context';
 import { createGateway } from './gateway/gateway';
 import { type EmailSender, resendSender } from './lib/email';
 import { hostOf } from './lib/http';
+import { recordTiming, serverTiming, timedStore } from './lib/timing';
 import { createPlatform } from './platform/platform';
 import { defaultSkillRoot } from './platform/skill';
 import { VERSION } from './version';
@@ -34,7 +35,7 @@ export function createAppContext(
   let close: (() => Promise<void>) | undefined;
   let db = overrides.db;
   if (!db) {
-    const handle = createDatabase(config.databaseUrl);
+    const handle = createDatabase(config.databaseUrl, { onQuery: (ms) => recordTiming('db', ms) });
     db = handle.db;
     close = handle.close;
   }
@@ -43,7 +44,7 @@ export function createAppContext(
   return {
     config,
     db,
-    store: overrides.store ?? createStore(config),
+    store: timedStore(overrides.store ?? createStore(config)),
     auth: createAuth({ config, db, sendEmail }),
     sendEmail,
     now: overrides.now ?? (() => new Date()),
@@ -61,6 +62,7 @@ export function createApp(ctx: AppContext) {
   const platform = createPlatform(ctx);
   const gateway = createGateway(ctx);
   const app = new Hono();
+  app.use('*', serverTiming());
   app.all('*', (c) => {
     const host = hostOf(c.req.raw);
     if (isHost(host, ctx.config.appHost)) return platform.fetch(c.req.raw, c.env);
