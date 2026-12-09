@@ -188,6 +188,9 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.10
         version: 2.6.10
+      '@hono/node-server':
+        specifier: 1.19.19
+        version: 1.19.19(hono@4.13.24)
       '@types/node':
         specifier: 22.20.7
         version: 22.20.7
@@ -243,6 +246,16 @@ importers:
       auth:
         specifier: 1.7.30
         version: 1.7.30(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@types/pg@8.23.1)(kysely@0.29.9)(pg@8.23.1))(jose@6.3.0)(kysely@0.29.9)(nanostores@1.5.5)(pg@8.23.1)(vitest@5.1.2(@types/node@22.20.7)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)))
+
+  packages/cli:
+    dependencies:
+      '@artifact-center/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
 
   packages/core: {}
 

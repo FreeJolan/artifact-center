@@ -81,9 +81,9 @@ export function cookieFrom(response: Response, name: string): string | null {
 /** Signs in through a magic link and returns the session cookie header value. */
 export async function signIn(h: Harness, email: string): Promise<string> {
   const before = h.emails.length;
-  const start = await h.fetch(`${APP}/api/auth/sign-in/magic-link`, {
+  const start = await h.fetch(`${h.appUrl}/api/auth/sign-in/magic-link`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: APP },
+    headers: { 'content-type': 'application/json', origin: h.appUrl },
     body: JSON.stringify({ email, callbackURL: '/' }),
   });
   if (!start.ok) throw new Error(`magic link request failed: ${start.status} ${await start.text()}`);
@@ -100,22 +100,14 @@ export async function signIn(h: Harness, email: string): Promise<string> {
 
 /** Runs the CLI device flow, approving it in the browser session, and returns the bearer token. */
 export async function cliToken(h: Harness, webCookie: string): Promise<string> {
-  const started = await h.fetch(`${APP}/api/v1/cli/login`, {
+  const started = await h.fetch(`${h.appUrl}/api/v1/cli/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ hostname: 'test-host', clientVersion: '0.1.0' }),
   });
   const { deviceCode, userCode } = (await started.json()) as { deviceCode: string; userCode: string };
-  const web = { cookie: webCookie, origin: APP };
-  const claim = await h.fetch(`${APP}/api/auth/device?user_code=${userCode}`, { headers: web });
-  if (!claim.ok) throw new Error(`device claim failed: ${claim.status} ${await claim.text()}`);
-  const approve = await h.fetch(`${APP}/api/auth/device/approve`, {
-    method: 'POST',
-    headers: { ...web, 'content-type': 'application/json' },
-    body: JSON.stringify({ userCode }),
-  });
-  if (!approve.ok) throw new Error(`device approve failed: ${approve.status} ${await approve.text()}`);
-  const poll = await h.fetch(`${APP}/api/v1/cli/login/poll`, {
+  await approveDevice(h, webCookie, userCode);
+  const poll = await h.fetch(`${h.appUrl}/api/v1/cli/login/poll`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ deviceCode }),
@@ -123,6 +115,19 @@ export async function cliToken(h: Harness, webCookie: string): Promise<string> {
   const body = (await poll.json()) as { token?: string };
   if (!body.token) throw new Error(`device poll did not return a token: ${JSON.stringify(body)}`);
   return body.token;
+}
+
+/** Approves a pending CLI sign-in from a signed-in browser session, as the /device page does. */
+export async function approveDevice(h: Harness, webCookie: string, userCode: string): Promise<void> {
+  const web = { cookie: webCookie, origin: h.appUrl };
+  const claim = await h.fetch(`${h.appUrl}/api/auth/device?user_code=${userCode}`, { headers: web });
+  if (!claim.ok) throw new Error(`device claim failed: ${claim.status} ${await claim.text()}`);
+  const approve = await h.fetch(`${h.appUrl}/api/auth/device/approve`, {
+    method: 'POST',
+    headers: { ...web, 'content-type': 'application/json' },
+    body: JSON.stringify({ userCode }),
+  });
+  if (!approve.ok) throw new Error(`device approve failed: ${approve.status} ${await approve.text()}`);
 }
 
 export const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');

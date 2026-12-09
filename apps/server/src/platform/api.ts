@@ -79,12 +79,23 @@ async function usageOf(ctx: AppContext, userId: string): Promise<number> {
   return Number(row?.total ?? 0);
 }
 
+/** True when version `a` is older than `b` (major.minor.patch; pre-release suffixes ignored). */
+export function isOlder(a: string, b: string): boolean {
+  const pa = a.split(/[.-]/).map((part) => Number.parseInt(part, 10) || 0);
+  const pb = b.split(/[.-]/).map((part) => Number.parseInt(part, 10) || 0);
+  for (let i = 0; i < 3; i += 1) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) < (pb[i] ?? 0);
+  return false;
+}
+
 export function createApi(ctx: AppContext) {
   const api = new Hono<Env>();
 
   api.use('*', async (c, next) => {
     checkSameOrigin(ctx, c);
     c.header('Cache-Control', 'no-store');
+    // Tell older CLIs that the server ships a newer one (the skill installed from this server).
+    const cli = /^artifact-center-cli\/(\d+\.\d+\.\d+)/.exec(c.req.header('user-agent') ?? '')?.[1];
+    if (cli && isOlder(cli, ctx.version)) c.header('X-Artifact-Center-CLI-Latest', ctx.version);
     await next();
   });
 

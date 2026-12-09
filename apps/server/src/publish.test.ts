@@ -52,6 +52,31 @@ describe('publishing', () => {
     expect(second.body).toMatchObject({ version: 2, title: 'Report', uploaded: { files: 1 } });
   });
 
+  it('keeps the routing mode on updates unless one is given', async () => {
+    const first = await publish(h, token, { 'index.html': 'r1' }, { routing: 'spa' });
+    expect(first.body.routing).toBe('spa');
+    const second = await publish(h, token, { 'index.html': 'r2' }, { artifactId: first.body.artifactId });
+    expect(second.body.routing).toBe('spa');
+    const third = await publish(
+      h,
+      token,
+      { 'index.html': 'r2' },
+      { artifactId: first.body.artifactId, routing: 'static' },
+    );
+    expect(third.body).toMatchObject({ unchanged: true, routing: 'static' });
+  });
+
+  it('tells older CLIs that a newer one exists', async () => {
+    const old = await h.fetch(`${APP}/api/v1/me`, {
+      headers: { ...bearer(), 'user-agent': 'artifact-center-cli/0.0.9' },
+    });
+    expect(old.headers.get('x-artifact-center-cli-latest')).toBe('0.1.0');
+    const current = await h.fetch(`${APP}/api/v1/me`, {
+      headers: { ...bearer(), 'user-agent': 'artifact-center-cli/0.1.0' },
+    });
+    expect(current.headers.get('x-artifact-center-cli-latest')).toBeNull();
+  });
+
   it('reports a conflict when someone published in between', async () => {
     const first = await publish(h, token, { 'index.html': 'base' });
     const id = first.body.artifactId;
