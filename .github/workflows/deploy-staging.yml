@@ -34,12 +34,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Migrate the database and build
-        run: pnpm build:vercel
+        # Staging reports the next release's version plus the commit, e.g. 0.1.0+3f2a…, which the CLI compares as 0.1.0.
+        run: ARTIFACT_CENTER_VERSION="$(node -p 'require("./package.json").version')+$GITHUB_SHA" pnpm build:vercel
         env:
           MIGRATE: "1"
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
-          ARTIFACT_CENTER_VERSION: ${{ github.sha }}
       - name: Deploy
         run: npx --yes vercel@68.7.0 deploy --prebuilt --prod --token "$VERCEL_TOKEN"
         env:
