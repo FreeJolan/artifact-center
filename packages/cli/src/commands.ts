@@ -181,6 +181,7 @@ export async function deploy(server: string, args: ParsedArgs, log: Log): Promis
     routing,
     allowSecrets: options['allow-secrets'] === true,
     force: options.force === true,
+    team: typeof options.team === 'string' ? options.team : undefined,
   };
   const plan = await authed<Json>(server, auth, 'POST', '/api/v1/uploads', request);
   let result: Json;
@@ -307,6 +308,13 @@ export async function whoami(server: string): Promise<Json> {
 
 export async function list(server: string, args: ParsedArgs): Promise<Json> {
   const auth = await requireAuth(server, { startSignIn: false });
+  if (typeof args.options.team === 'string') {
+    const team = encodeURIComponent(args.options.team);
+    const live = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?team=${team}`);
+    if (!args.options.all) return { ok: true, artifacts: live.artifacts, nextCursor: live.nextCursor };
+    const deleted = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?team=${team}&deleted=1`);
+    return { ok: true, artifacts: [...live.artifacts, ...deleted.artifacts], nextCursor: live.nextCursor };
+  }
   const query = args.options.shared ? 'scope=shared' : args.options.all ? 'deleted=1' : 'scope=mine';
   const mine = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?${query}`);
   if (args.options.all && !args.options.shared) {
@@ -330,6 +338,60 @@ export async function remove(server: string, args: ParsedArgs): Promise<Json> {
   const auth = await requireAuth(server, { startSignIn: false });
   if (!args.options.purge) return authed<Json>(server, auth, 'DELETE', `/api/v1/artifacts/${id}`);
   return authed<Json>(server, auth, 'POST', `/api/v1/artifacts/${id}/purge`, { confirm: id });
+}
+
+/** The agent running this CLI, when it can tell (shown with agent replies as "<agent> for <person>"). */
+export function detectAgent(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (env.CLAUDECODE || env.CLAUDE_CODE_ENTRYPOINT) return 'Claude Code';
+  if (env.CODEX_SANDBOX || env.CODEX_HOME || env.CODEX_MANAGED_BY_NPM || env.CODEX_THREAD_ID) return 'Codex';
+  if (env.GEMINI_CLI) return 'Gemini CLI';
+  if (env.CURSOR_AGENT || env.CURSOR_TRACE_ID) return 'Cursor';
+  return undefined;
+}
+
+/** Comment threads: open ones on one artifact (`--all` includes resolved), or open ones on everything I manage. */
+export async function commentsCommand(server: string, args: ParsedArgs): Promise<Json> {
+  const auth = await requireAuth(server, { startSignIn: false });
+  const ref = args.positional[1];
+  if (!ref) return authed<Json>(server, auth, 'GET', '/api/v1/comments');
+  const id = parseArtifactRef(ref);
+  const status = args.options.all ? 'all' : 'open';
+  const result = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts/${id}/comments?status=${status}`);
+  return { ok: true, artifacts: [{ artifactId: id, threads: result.threads }] };
+}
+
+/** Answers a thread as the signed-in person, labelled with the agent's name. */
+export async function replyCommand(server: string, args: ParsedArgs): Promise<Json> {
+  const thread = args.positional[1];
+  const text = args.options.text;
+  if (!thread || typeof text !== 'string' || !text.trim()) {
+    throw new CliError('INVALID_ARGUMENT', 'Usage: reply <thread id> --text "<answer>" [--agent "<name>"]');
+  }
+  const auth = await requireAuth(server, { startSignIn: false });
+  const agent = typeof args.options.agent === 'string' ? args.options.agent : detectAgent();
+  return authed<Json>(server, auth, 'POST', `/api/v1/comments/${encodeURIComponent(thread)}/replies`, {
+    body: text,
+    agent,
+  });
+}
+
+/** The teams you are in, with your role in each. Teams are created and managed in the web app. */
+export async function teamsCommand(server: string): Promise<Json> {
+  const auth = await requireAuth(server, { startSignIn: false });
+  return authed<Json>(server, auth, 'GET', '/api/v1/teams');
+}
+
+/** Temporary links of an artifact: list them, or revoke one. Creating them is for the web app (it widens access). */
+export async function links(server: string, args: ParsedArgs): Promise<Json> {
+  const ref = args.positional[1];
+  if (!ref) throw new CliError('INVALID_ARGUMENT', 'Usage: links <link> [--revoke <link id>]');
+  const id = parseArtifactRef(ref);
+  const auth = await requireAuth(server, { startSignIn: false });
+  const revoke = args.options.revoke;
+  if (typeof revoke === 'string') {
+    return authed<Json>(server, auth, 'DELETE', `/api/v1/artifacts/${id}/links/${encodeURIComponent(revoke)}`);
+  }
+  return authed<Json>(server, auth, 'GET', `/api/v1/artifacts/${id}/links`);
 }
 
 export async function restore(server: string, args: ParsedArgs): Promise<Json> {

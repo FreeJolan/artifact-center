@@ -7,6 +7,53 @@ export type UserRole = 'admin' | 'member' | 'viewer';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).defaultNow().notNull();
 
+export type TeamRole = 'admin' | 'member' | 'viewer';
+
+/** Shared spaces. Slugs are never reused, so a deleted team keeps its row. */
+export const teams = pgTable('teams', {
+  id: text('id').primaryKey(),
+  slug: text('slug').notNull().unique(),
+  name: text('name').notNull(),
+  createdBy: text('created_by')
+    .notNull()
+    .references(() => user.id),
+  createdAt: createdAt(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
+});
+
+export const teamMembers = pgTable(
+  'team_members',
+  {
+    teamId: text('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    role: text('role').$type<TeamRole>().notNull(),
+    addedBy: text('added_by').references(() => user.id),
+    addedAt: timestamp('added_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.teamId, t.userId] }), index('team_members_user_idx').on(t.userId)],
+);
+
+/** Invitations for addresses without an account yet; they become memberships when that person signs in. */
+export const teamInvites = pgTable(
+  'team_invites',
+  {
+    teamId: text('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    role: text('role').$type<TeamRole>().notNull(),
+    invitedBy: text('invited_by')
+      .notNull()
+      .references(() => user.id),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.teamId, t.email] }), index('team_invites_email_idx').on(t.email)],
+);
+
 export const artifacts = pgTable(
   'artifacts',
   {
@@ -14,6 +61,8 @@ export const artifacts = pgTable(
     ownerId: text('owner_id')
       .notNull()
       .references(() => user.id),
+    /** The team space the artifact belongs to, or null for the owner's personal space. */
+    teamId: text('team_id').references(() => teams.id),
     kind: text('kind').$type<ArtifactKind>().notNull(),
     title: text('title').notNull(),
     visibility: text('visibility').$type<Visibility>().notNull().default('private'),
@@ -30,7 +79,10 @@ export const artifacts = pgTable(
     blockedAt: timestamp('blocked_at', { withTimezone: true }),
     blockedReason: text('blocked_reason'),
   },
-  (t) => [index('artifacts_owner_updated_idx').on(t.ownerId, t.updatedAt.desc())],
+  (t) => [
+    index('artifacts_owner_updated_idx').on(t.ownerId, t.updatedAt.desc()),
+    index('artifacts_team_updated_idx').on(t.teamId, t.updatedAt.desc()),
+  ],
 );
 
 export const artifactShares = pgTable(
@@ -46,6 +98,75 @@ export const artifactShares = pgTable(
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.artifactId, t.email] }), index('artifact_shares_email_idx').on(t.email)],
+);
+
+/**
+ * Links that open one private artifact without an account until they expire or are revoked. Only the SHA-256 of the
+ * token is stored.
+ */
+export const tempLinks = pgTable(
+  'temp_links',
+  {
+    id: text('id').primaryKey(),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    /** A pinned version, or null for whatever version is the latest when the link is opened. */
+    version: integer('version'),
+    tokenHash: text('token_hash').notNull().unique(),
+    label: text('label'),
+    createdBy: text('created_by')
+      .notNull()
+      .references(() => user.id),
+    createdAt: createdAt(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revokedBy: text('revoked_by').references(() => user.id),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    uses: integer('uses').notNull().default(0),
+  },
+  (t) => [index('temp_links_artifact_idx').on(t.artifactId, t.createdAt.desc())],
+);
+
+/** Where a comment points: a passage of text, like the W3C TextQuoteSelector. */
+export interface CommentAnchor {
+  exact: string;
+  prefix: string;
+  suffix: string;
+}
+
+/** Comment threads: a top-level comment (no parent) and its replies. Deletes are soft. */
+export const comments = pgTable(
+  'comments',
+  {
+    id: text('id').primaryKey(),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    parentId: text('parent_id'),
+    /** The version the thread was started on. */
+    version: integer('version').notNull(),
+    /** The page within a site, or the file of a single-file artifact. */
+    path: text('path').notNull(),
+    hash: text('hash'),
+    anchor: jsonb('anchor').$type<CommentAnchor>(),
+    body: text('body').notNull(),
+    authorId: text('author_id')
+      .notNull()
+      .references(() => user.id),
+    via: text('via').$type<'web' | 'agent'>().notNull().default('web'),
+    agentName: text('agent_name'),
+    createdAt: createdAt(),
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolvedBy: text('resolved_by').references(() => user.id),
+  },
+  (t) => [
+    index('comments_artifact_idx').on(t.artifactId, t.createdAt),
+    index('comments_parent_idx').on(t.parentId),
+    index('comments_author_idx').on(t.authorId, t.createdAt),
+  ],
 );
 
 export const versions = pgTable(
@@ -104,6 +225,8 @@ export interface UploadRequest {
   /** Null: keep the artifact's current mode (new artifacts default to static). */
   routing: RoutingMode | null;
   allowSecrets: boolean;
+  /** For a new artifact: the ID of the team space it is published to. */
+  teamId?: string | null;
 }
 
 /** sha256 → storage key, for blobs the client still has to upload in this session. */

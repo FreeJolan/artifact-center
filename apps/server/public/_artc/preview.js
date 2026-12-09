@@ -408,3 +408,25 @@ export async function renderPreview(kind, data, directUrl) {
   if (kind === 'table') return frame(data, directUrl, tableView(data));
   return frame(data, directUrl, h('pre', { class: 'plain-text' }, data.text));
 }
+
+const COMMENT_TAGS = ['p', 'br', 'em', 'strong', 'del', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote', 'a'];
+
+/** A comment body: a small Markdown subset as sanitized DOM (links open in a new tab; nothing else is loaded). */
+export async function renderCommentBody(text) {
+  const kit = await loadKit();
+  const purifier = kit.DOMPurify(window);
+  purifier.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName !== 'A') return;
+    const href = node.getAttribute('href') ?? '';
+    if (/^https?:/i.test(href)) {
+      node.setAttribute('target', '_blank');
+      node.setAttribute('rel', 'noopener noreferrer');
+    } else node.removeAttribute('href');
+  });
+  return purifier.sanitize(kit.marked.parse(text, { gfm: true, breaks: true, async: false }), {
+    ALLOWED_TAGS: COMMENT_TAGS,
+    ALLOWED_ATTR: ['href'],
+    ALLOW_DATA_ATTR: false,
+    RETURN_DOM_FRAGMENT: true,
+  });
+}

@@ -119,6 +119,58 @@ describe('CLI', () => {
     expect((await ac(['deploy', 'leaky', '--allow-secrets'])).ok).toBe(true);
   });
 
+  it('lists and revokes temporary links made in the web app', async () => {
+    const web = await signIn(h, 'dev@team.example');
+    const id = link.split('/v/')[1];
+    const created = await h.fetch(`${base}/api/v1/artifacts/${id}/links`, {
+      method: 'POST',
+      headers: { cookie: web, origin: base, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+      body: JSON.stringify({ expiresIn: '1d', label: 'review' }),
+    });
+    const linkId = ((await created.json()) as any).link.id as string;
+    const listed = await ac(['links', link]);
+    expect(listed.links).toEqual([expect.objectContaining({ id: linkId, label: 'review', status: 'active' })]);
+    expect((await ac(['links', link, '--revoke', linkId])).revoked).toBe(linkId);
+    expect((await ac(['links', link])).links[0].status).toBe('revoked');
+  });
+
+  it('publishes to a team and lists its space', async () => {
+    const web = await signIn(h, 'dev@team.example');
+    const headers = { cookie: web, origin: base, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
+    await h.fetch(`${base}/api/v1/teams`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ slug: 'cli-team', name: 'CLI team' }),
+    });
+    expect((await ac(['teams'])).teams).toEqual([expect.objectContaining({ slug: 'cli-team', role: 'admin' })]);
+    const published = await ac(['deploy', 'site', '--team', 'cli-team', '--title', 'Team page']);
+    expect(published.ok).toBe(true);
+    const listed = await ac(['list', '--team', 'cli-team']);
+    expect(listed.artifacts.map((a: any) => a.title)).toEqual(['Team page']);
+    expect((await ac(['list'])).artifacts.map((a: any) => a.title)).not.toContain('Team page');
+    expect((await ac(['deploy', 'site', '--team', 'no-such-team'])).error.code).toBe('TEAM_NOT_FOUND');
+  });
+
+  it('lists comment threads and answers them as an agent', async () => {
+    const web = await signIn(h, 'dev@team.example');
+    const id = link.split('/v/')[1];
+    await h.fetch(`${base}/api/v1/artifacts/${id}/comments`, {
+      method: 'POST',
+      headers: { cookie: web, origin: base, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+      body: JSON.stringify({ body: 'Please add a chart', anchor: { exact: 'Hello', prefix: '', suffix: '' } }),
+    });
+    const open = await ac(['comments', link]);
+    const thread = open.artifacts[0].threads[0];
+    expect(thread).toMatchObject({ body: 'Please add a chart', anchor: { exact: 'Hello' } });
+    const answered = await ac(['reply', thread.id, '--text', 'Added one.'], { CLAUDECODE: '1' });
+    expect(answered.ok).toBe(true);
+    const after = (await ac(['comments'])).artifacts.find((a: any) => a.artifactId === id).threads[0];
+    expect(after.replies).toEqual([
+      expect.objectContaining({ body: 'Added one.', via: 'agent', agentName: 'Claude Code' }),
+    ]);
+    expect((await ac(['reply', thread.id])).error.code).toBe('INVALID_ARGUMENT');
+  });
+
   it('lists, inspects, deletes, restores and purges', async () => {
     const listed = await ac(['list']);
     expect(listed.artifacts.length).toBeGreaterThanOrEqual(3);

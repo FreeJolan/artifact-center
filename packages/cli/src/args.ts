@@ -11,7 +11,17 @@ export class CliError extends Error {
   }
 }
 
-const VALUE_FLAGS = new Set(['--update', '--title', '--server', '--share', '--wait']);
+const VALUE_FLAGS = new Set([
+  '--update',
+  '--title',
+  '--server',
+  '--share',
+  '--wait',
+  '--revoke',
+  '--team',
+  '--text',
+  '--agent',
+]);
 const BOOLEAN_FLAGS = new Set([
   '--link',
   '--private',

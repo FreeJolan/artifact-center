@@ -50,6 +50,9 @@ r.canvas = await new Promise((resolve) => {
   };
   img.src = '/assets/dot.png';
 });
+// Module scripts do not wait for style sheets in every engine: wait for it before reading the style.
+const sheet = document.querySelector('link[rel=stylesheet]');
+if (!sheet.sheet) await new Promise((resolve) => { sheet.addEventListener('load', resolve); sheet.addEventListener('error', resolve); setTimeout(resolve, 5000); });
 r.rootRelativeCss = getComputedStyle(document.getElementById('h')).color === 'rgb(1, 2, 3)';
 const third = document.createElement('iframe');
 third.id = 'third';

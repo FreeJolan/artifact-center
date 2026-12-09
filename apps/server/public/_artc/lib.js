@@ -91,6 +91,7 @@ const ICONS = {
   link: 'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
   users: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19c0-3 3-5 6-5s6 2 6 5M16 5a3 3 0 0 1 0 6M18 14c2 1 3 2.5 3 5',
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  comment: 'M4 5h16v11H9l-5 4z',
   menu: 'M4 7h16M4 12h16M4 17h16',
   globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
 };
@@ -214,6 +215,16 @@ export function formatTime(iso) {
   if (diff < 86400) return rtf.format(-Math.round(diff / 3600), 'hour');
   if (diff < 86400 * 7) return rtf.format(-Math.round(diff / 86400), 'day');
   return date.toLocaleDateString(locale(), { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+/** A future moment relative to now ("in 3 days"), or the past one when it has passed. */
+export function formatUntil(iso) {
+  const diff = (new Date(iso).getTime() - Date.now()) / 1000;
+  if (diff <= 0) return formatTime(iso);
+  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });
+  if (diff < 3600) return rtf.format(Math.max(1, Math.round(diff / 60)), 'minute');
+  if (diff < 86400) return rtf.format(Math.round(diff / 3600), 'hour');
+  return rtf.format(Math.round(diff / 86400), 'day');
 }
 
 export function formatDateTime(iso) {

@@ -10,7 +10,9 @@ Your agent runs one command; the link stays the same when it publishes an update
 
 - **Publish from any agent.** An [Agent Skill](https://agentskills.io) with a zero-dependency CLI works with Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and others. Your instance serves the skill already configured for itself.
 - **Versions.** Every update adds a version behind the same link; unchanged content is detected; old versions can be made the latest again.
-- **Private by default.** Share with people by email (they sign in to view), or let anyone with the link open the latest version.
+- **Private by default.** Share with people by email (they sign in to view), send a temporary link that expires, or let anyone with the link open the latest version.
+- **Teams.** Publish into a team space: members manage its artifacts, viewers read them, and removing someone cuts their access at once.
+- **Comments.** Select text in a page to comment on it. Threads follow the text into later versions, and agents read and answer them from the CLI.
 - **Previews.** Sites and pages run in the viewer; Markdown, code, JSON, CSV, text, PDF, images, audio, video and ZIP listings are shown in the browser.
 - **Safe by design.** A separate origin per artifact, one-time tokens for private access, credential scanning on upload, and an allowlist for who can sign in.
 - **Runs anywhere.** Vercel with Postgres and S3-compatible storage, or one Docker container.

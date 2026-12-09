@@ -1,5 +1,18 @@
 import { CliError, parseArgs } from './args';
-import { deploy, info, list, login, logout, remove, restore, whoami } from './commands';
+import {
+  commentsCommand,
+  deploy,
+  info,
+  links,
+  list,
+  login,
+  logout,
+  remove,
+  replyCommand,
+  restore,
+  teamsCommand,
+  whoami,
+} from './commands';
 import { resolveServer } from './config';
 import { CLI_VERSION, latestCli } from './http';
 
@@ -15,6 +28,7 @@ Commands:
     --private                Only you can open it (the default for new artifacts).
     --link                   Anyone with the link can open the latest version (new artifacts only).
     --share <emails>         Also let these people open it after signing in (comma-separated).
+    --team <team>            Publish a new artifact to a team space (see \`teams\`); its members can open it.
     --spa | --static         Serve index.html for unknown page paths, or not (detected automatically).
     --force                  With --update: publish even if someone published a newer version meanwhile.
     --allow-secrets          Skip the credential checks. Only when the user explicitly asks for it.
@@ -24,9 +38,17 @@ Commands:
   logout                     Sign out on this machine.
   whoami                     Show the server, sign-in state and storage use.
   list [--shared] [--all]    My artifacts; --shared: artifacts shared with me; --all: include deleted ones.
+  list --team <team>         A team's artifacts.
+  teams                      The teams I am in, with my role in each.
+  comments [<link>] [--all]  Open comment threads on an artifact (--all: resolved ones too), or on everything I manage.
+  reply <thread id> --text "<answer>" [--agent "<name>"]
+                             Answer a comment thread as me, labelled with the agent's name.
   info <link>                Details and version history.
   remove <link> [--purge]    Delete (can be restored); --purge deletes permanently.
   restore <link>             Restore a deleted artifact.
+  links <link> [--revoke <id>]
+                             Temporary links that open the artifact without an account: list them, or revoke one.
+                             They are created in the web app.
 
 Global options:
   --server <url>             Artifact Center server (default: ARTIFACT_CENTER_SERVER, then the skill's server.json).
@@ -82,6 +104,18 @@ export async function run(argv: string[]): Promise<{ output: Record<string, unkn
         break;
       case 'restore':
         output = await restore(server, args);
+        break;
+      case 'links':
+        output = await links(server, args);
+        break;
+      case 'teams':
+        output = await teamsCommand(server);
+        break;
+      case 'comments':
+        output = await commentsCommand(server, args);
+        break;
+      case 'reply':
+        output = await replyCommand(server, args);
         break;
       default:
         throw new CliError('INVALID_ARGUMENT', `Unknown command: ${command}. Run --help for the list.`);

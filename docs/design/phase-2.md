@@ -19,9 +19,9 @@ A temporary link opens one private artifact for anyone holding it, without an ac
 - **Who creates them:** people who can manage the artifact (its owner; for team artifacts, team admins and members), in the web app. A temporary link widens access, and phase 1's rule stands: only a web session may widen access. The CLI can list and revoke links.
 - **Scope:** the latest version by default, or one version. A version link opens `<id>-v<n>`.
 - **Expiry:** 1 hour, 1 day, 7 days (the default) or 30 days. At most 20 active links per artifact. An optional label says who it was for.
-- **Form:** `https://APP_URL/t/<token>`, with 32 random bytes in the token; the database keeps its SHA-256.
-- **Opening one** (`GET /t/:token` on the platform): if the link is valid, the platform issues a one-time bootstrap (as `/open` does) for a principal `link:<link id>` and redirects to the content host. The content cookie carries `u = "link:<id>"` and expires at the earlier of four hours and the link's expiry. An expired, revoked or unknown link gets a 410 page that says so; it never redirects to sign-in.
-- **Checking at the gateway:** for a `link:` principal the gateway checks that the link is still valid. The answer is cached in memory for 30 seconds, so revoking takes effect within 30 seconds. Deleting or blocking the artifact ends all its links.
+- **Form:** `https://<id>.FILES_DOMAIN/_artc/t/<token>` (the version host for a version link), with 32 random bytes in the token; the database keeps its SHA-256. The link lives on the artifact's own origin on purpose: when the cookie is set at the end of a redirect chain that started on the platform, WebKit partitions it under the platform's site and the next page on the artifact's site does not get it.
+- **Opening one:** the gateway looks the token up. If the link is valid for this artifact and version, it sets the content cookie for a principal `link:<link id>` and redirects to `/`, so the token leaves the address bar. The cookie expires at the earlier of four hours and the link's expiry. An expired, revoked, unknown or misplaced link gets a 410 page that says so; it never redirects to sign-in.
+- **Checking at the gateway:** for a `link:` principal the gateway checks that the link is still valid (instead of the access epoch: a link is an explicit grant, so narrowing sharing does not end it). The answer is cached in memory for 30 seconds, so revoking takes effect within 30 seconds. Deleting or blocking the artifact ends all its links.
 - **Where it opens:** directly (top-level), not in the viewer page, since the holder has no account. A single file opens as the file.
 - **Data:** `temp_links (id, artifact_id, version, token_hash, label, created_by, created_at, expires_at, revoked_at, revoked_by, last_used_at, uses)`.
 - **API:** `GET /api/v1/artifacts/:id/links`, `POST /api/v1/artifacts/:id/links` (web session only) `{ expiresIn: "1h" | "1d" | "7d" | "30d", version?, label? }` returns the URL once, `DELETE /api/v1/artifacts/:id/links/:linkId`.
@@ -37,7 +37,7 @@ A team is a shared space: its artifacts belong to the team, and its members see 
 - `teams (id, slug, name, created_by, created_at, deleted_at)`. Slugs are 3 to 32 characters of lowercase letters, digits and hyphens, and are never reused.
 - `team_members (team_id, user_id, role, added_by, added_at)` with `role` one of `admin`, `member`, `viewer`.
 - `team_invites (id, team_id, email, role, invited_by, created_at)`. An invite for an address that has an account becomes a membership at once; otherwise when that person first signs in. An invited address may sign in, as a shared one may (phase 1, section 5.2).
-- `artifacts.team_id` (nullable). The publisher stays `owner_id`.
+- `artifacts.team_id` (nullable). The publisher stays `owner_id`, but in a team, rights come from the team role only: a publisher who leaves the team, or becomes a viewer, loses them like anyone else.
 
 **Roles.**
 
@@ -55,7 +55,7 @@ A team is a shared space: its artifacts belong to the team, and its members see 
 
 **Publishing.** `deploy <path> --team <slug>` creates the artifact in the team. Updates keep the team; `--team` with a different team on `--update` fails with `TEAM_MISMATCH`. Access is checked again when the upload completes.
 
-**Moving.** The owner of a personal artifact can move it into a team they publish to. A team admin, or the owner, can move a team artifact back to the owner's personal space. Moving increments `access_epoch`.
+**Moving.** The owner of a personal artifact can move it into a team they publish to. A team admin, or the owner while they are a team member, can move a team artifact back to the owner's personal space. A team artifact never moves straight into another team. Moving increments `access_epoch`.
 
 **Interfaces.**
 
@@ -71,7 +71,7 @@ People comment on what they read, and agents answer.
 
 A comment points at a passage of text, like the W3C TextQuoteSelector: `exact` (up to 300 characters), with up to 32 characters of `prefix` and `suffix`. It also records the page `path` within a site, the `hash` (routes and slides of single-page apps), and the `version` it was made on. A comment on a whole page has no anchor.
 
-- **Text, normalized:** whitespace is collapsed when quotes are recorded and matched. Images, canvases, videos and frames count as a placeholder (`[image: <alt>]`), so text around them still matches.
+- **Text, normalized:** whitespace is collapsed when quotes are recorded and matched. Only text counts: scripts, styles, form fields and frames are skipped, and images and other media add nothing, so a quote may run across them.
 - **Finding it again:** every occurrence of `exact` is considered and the one whose context matches best wins. Comments follow the text into later versions: the viewer finds each anchor in whatever version is shown. When the text is gone, the thread stays and the panel says the passage is no longer on the page.
 - **File previews:** in Markdown, text and code previews (drawn by the platform, not the artifact), anchors work the same way on the preview's text, with `path` set to the file.
 
@@ -83,8 +83,9 @@ A comment points at a passage of text, like the W3C TextQuoteSelector: `exact` (
   - Read and post: anyone signed in who can open the artifact; for `link` artifacts, anyone signed in to the instance.
   - Delete or resolve: the author, and the people who manage the artifact.
   - Agents read and reply through the CLI as the signed-in person.
+  - People who reach a `link` artifact only through its public link see the authors' names, not their email addresses.
 - **Bodies:** Markdown, up to 5000 characters, control characters removed. They are rendered on the platform with the preview's sanitizer and a tighter allowlist: paragraphs, emphasis, code, lists, quotes, links (http and https only, opened in a new tab). There are no images in phase 2.
-- **Limits:** 20 comments a minute per person, counted in the database so that every server instance sees them. At most 2000 comments per artifact.
+- **Limits:** 20 comments a minute per person, counted in the database so that every server instance sees them. At most 2000 comments per artifact, replies included.
 
 ### 3.3 In the page: the entry script
 

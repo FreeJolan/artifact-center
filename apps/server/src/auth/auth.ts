@@ -7,6 +7,7 @@ import { bearer, deviceAuthorization, type GenericOAuthConfig, genericOAuth, mag
 import { eq } from 'drizzle-orm';
 import type { Config } from '../config';
 import { type EmailSender, signInEmail } from '../lib/email';
+import { acceptInvites } from '../services/teams';
 import { normalizeEmail, roleForEmail } from './roles';
 
 export const CLI_CLIENT_ID = 'artifact-center-cli';
@@ -113,11 +114,14 @@ export function createAuth({ config, db, sendEmail }: AuthDeps) {
           before: async (session) => {
             const [row] = await db.select().from(userTable).where(eq(userTable.id, session.userId)).limit(1);
             if (!row || row.disabledAt) throw notAllowed();
+            let role: string | null = row.role;
             if (row.roleSource === 'auto') {
-              const role = await roleForEmail(db, config, row.email);
+              role = await roleForEmail(db, config, row.email);
               if (!role) throw notAllowed();
               if (role !== row.role) await db.update(userTable).set({ role }).where(eq(userTable.id, row.id));
             }
+            // Team invitations for this address become memberships.
+            await acceptInvites(db, row.id, row.email, role);
             return { data: session };
           },
         },
