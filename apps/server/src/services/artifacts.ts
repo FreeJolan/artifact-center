@@ -1,0 +1,354 @@
+import { AppError, isRoutingMode, normalizeTitle, type RoutingMode } from '@artifact-center/core';
+import {
+  artifactShares,
+  artifacts,
+  user as userTable,
+  type Visibility,
+  versionFiles,
+  versions,
+} from '@artifact-center/db';
+import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { type Principal, requirePublisher } from '../auth/principal';
+import type { AppContext } from '../context';
+import {
+  type ArtifactRow,
+  artifactLinks,
+  canRead,
+  describeAccess,
+  listShares,
+  loadArtifact,
+  loadOwned,
+  notFound,
+} from './access';
+import { accessExpandForbidden, insertVersionFiles } from './publish';
+
+const PAGE_SIZE = 50;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export interface ArtifactSummary {
+  id: string;
+  title: string;
+  kind: 'site' | 'file';
+  visibility: Visibility;
+  latestVersion: number;
+  updatedAt: string;
+  createdAt: string;
+  deletedAt: string | null;
+  blocked: boolean;
+  owner: { id: string; name: string; email: string } | null;
+  viewUrl: string;
+  url: string;
+}
+
+function summary(ctx: AppContext, row: ArtifactRow, owner: ArtifactSummary['owner']): ArtifactSummary {
+  const links = artifactLinks(ctx, row.id, row.latestVersion);
+  return {
+    id: row.id,
+    title: row.title,
+    kind: row.kind,
+    visibility: row.visibility,
+    latestVersion: row.latestVersion,
+    updatedAt: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    deletedAt: row.deletedAt ? row.deletedAt.toISOString() : null,
+    blocked: Boolean(row.blockedAt),
+    owner,
+    viewUrl: links.viewUrl,
+    url: links.url,
+  };
+}
+
+/** Cursor: the updated_at and id of the last item on the previous page. */
+function parseCursor(cursor: string | undefined): { at: Date; id: string } | null {
+  if (!cursor) return null;
+  const [at, id] = Buffer.from(cursor, 'base64url').toString().split('|');
+  const date = new Date(at ?? '');
+  return id && !Number.isNaN(date.getTime()) ? { at: date, id } : null;
+}
+
+function cursorOf(row: ArtifactRow): string {
+  return Buffer.from(`${row.updatedAt.toISOString()}|${row.id}`).toString('base64url');
+}
+
+export async function listArtifacts(
+  ctx: AppContext,
+  principal: Principal,
+  options: { scope: 'mine' | 'shared'; deleted: boolean; cursor?: string },
+) {
+  const cursor = parseCursor(options.cursor);
+  const after = cursor
+    ? or(lt(artifacts.updatedAt, cursor.at), and(eq(artifacts.updatedAt, cursor.at), lt(artifacts.id, cursor.id)))
+    : undefined;
+  if (options.scope === 'mine') {
+    const rows = await ctx.db
+      .select()
+      .from(artifacts)
+      .where(
+        and(
+          eq(artifacts.ownerId, principal.user.id),
+          options.deleted ? isNotNull(artifacts.deletedAt) : isNull(artifacts.deletedAt),
+          after,
+        ),
+      )
+      .orderBy(desc(artifacts.updatedAt), desc(artifacts.id))
+      .limit(PAGE_SIZE + 1);
+    const page = rows.slice(0, PAGE_SIZE);
+    return {
+      artifacts: page.map((row) => summary(ctx, row, null)),
+      nextCursor: rows.length > PAGE_SIZE ? cursorOf(page[page.length - 1]!) : null,
+    };
+  }
+  const rows = await ctx.db
+    .select({ artifact: artifacts, owner: { id: userTable.id, name: userTable.name, email: userTable.email } })
+    .from(artifactShares)
+    .innerJoin(artifacts, eq(artifacts.id, artifactShares.artifactId))
+    .innerJoin(userTable, eq(userTable.id, artifacts.ownerId))
+    .where(
+      and(
+        eq(artifactShares.email, principal.user.email),
+        isNull(artifacts.deletedAt),
+        isNull(artifacts.blockedAt),
+        after,
+      ),
+    )
+    .orderBy(desc(artifacts.updatedAt), desc(artifacts.id))
+    .limit(PAGE_SIZE + 1);
+  const page = rows.slice(0, PAGE_SIZE);
+  return {
+    artifacts: page.map((row) => summary(ctx, row.artifact, row.owner)),
+    nextCursor: rows.length > PAGE_SIZE ? cursorOf(page[page.length - 1]!.artifact) : null,
+  };
+}
+
+export async function getArtifactDetail(ctx: AppContext, principal: Principal | null, id: string) {
+  const artifact = await loadArtifact(ctx, id);
+  if (!artifact) throw notFound();
+  const isOwner = principal?.user.id === artifact.ownerId;
+  if (!isOwner) {
+    const viewer = principal ? { id: principal.user.id, email: principal.user.email } : null;
+    if (!(await canRead(ctx, artifact, viewer, null))) throw notFound();
+  }
+  const [owner] = await ctx.db
+    .select({ id: userTable.id, name: userTable.name, email: userTable.email, image: userTable.image })
+    .from(userTable)
+    .where(eq(userTable.id, artifact.ownerId));
+  const sharedViewer =
+    !isOwner && principal ? (await listShares(ctx, artifact.id)).includes(principal.user.email) : false;
+  const history =
+    isOwner || sharedViewer
+      ? await ctx.db
+          .select({
+            number: versions.number,
+            fileCount: versions.fileCount,
+            totalBytes: versions.totalBytes,
+            createdAt: versions.createdAt,
+            restoredFrom: versions.restoredFrom,
+            secretsAllowed: versions.secretsAllowed,
+          })
+          .from(versions)
+          .where(eq(versions.artifactId, artifact.id))
+          .orderBy(desc(versions.number))
+      : [];
+  const shares = isOwner ? await listShares(ctx, artifact.id) : null;
+  const [file] =
+    artifact.kind === 'file'
+      ? await ctx.db
+          .select({ path: versionFiles.path, size: versionFiles.size, contentType: versionFiles.contentType })
+          .from(versionFiles)
+          .where(and(eq(versionFiles.artifactId, artifact.id), eq(versionFiles.version, artifact.latestVersion)))
+          .limit(1)
+      : [];
+  // People who only reach a `link` artifact through its public link learn the owner's name, not their email.
+  const ownerInfo = owner
+    ? isOwner || sharedViewer
+      ? { id: owner.id, name: owner.name, email: owner.email }
+      : principal
+        ? { id: owner.id, name: owner.name, email: '' }
+        : null
+    : null;
+  return {
+    ...summary(ctx, artifact, ownerInfo),
+    ownerImage: ownerInfo ? (owner?.image ?? null) : null,
+    routing: artifact.routing,
+    isOwner,
+    canSeeHistory: isOwner || sharedViewer,
+    shares,
+    access: shares ? describeAccess(artifact.visibility, shares) : null,
+    file: file ?? null,
+    versions: history.map((row) => ({
+      ...row,
+      createdAt: row.createdAt.toISOString(),
+      versionUrl: artifactLinks(ctx, artifact.id, row.number).versionUrl,
+    })),
+  };
+}
+
+export async function updateArtifact(ctx: AppContext, principal: Principal, id: string, body: Record<string, unknown>) {
+  const artifact = await loadOwned(ctx, id, principal.user.id);
+  const patch: Partial<typeof artifacts.$inferInsert> = {};
+  if (body.title !== undefined) {
+    const title = normalizeTitle(body.title, '');
+    if (!title) throw new AppError(400, 'INVALID_TITLE', { en: 'The title cannot be empty.', zh: '标题不能为空。' });
+    patch.title = title;
+  }
+  if (body.routing !== undefined) {
+    if (!isRoutingMode(body.routing)) {
+      throw new AppError(400, 'INVALID_ROUTING', {
+        en: 'routing must be "static" or "spa".',
+        zh: 'routing 必须是 static 或 spa。',
+      });
+    }
+    patch.routing = body.routing as RoutingMode;
+  }
+  if (body.visibility !== undefined && body.visibility !== artifact.visibility) {
+    if (body.visibility === 'link') {
+      if (principal.via !== 'web') throw accessExpandForbidden();
+      requirePublisher(principal);
+      patch.visibility = 'link';
+    } else if (body.visibility === 'private') {
+      patch.visibility = 'private';
+      patch.accessEpoch = sql`${artifacts.accessEpoch} + 1` as unknown as number;
+    } else {
+      throw new AppError(400, 'INVALID_VISIBILITY', {
+        en: 'visibility must be "private" or "link".',
+        zh: 'visibility 必须是 private 或 link。',
+      });
+    }
+  }
+  if (Object.keys(patch).length > 0) {
+    await ctx.db
+      .update(artifacts)
+      .set({ ...patch, updatedAt: ctx.now() })
+      .where(eq(artifacts.id, artifact.id));
+  }
+  return getArtifactDetail(ctx, principal, id);
+}
+
+export async function updateShares(ctx: AppContext, principal: Principal, id: string, body: Record<string, unknown>) {
+  const artifact = await loadOwned(ctx, id, principal.user.id);
+  const parse = (value: unknown, field: string): string[] => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) {
+      throw new AppError(400, 'INVALID_SHARES', {
+        en: `${field} must be a list of emails.`,
+        zh: `${field} 必须是邮箱列表。`,
+      });
+    }
+    const emails = [...new Set(value.map((item) => (typeof item === 'string' ? item.trim().toLowerCase() : '')))];
+    const invalid = emails.filter((email) => !EMAIL_RE.test(email));
+    if (invalid.length > 0) {
+      throw new AppError(
+        400,
+        'INVALID_SHARES',
+        { en: `Not an email address: ${invalid.join(', ')}`, zh: `不是邮箱地址：${invalid.join(', ')}` },
+        { invalid },
+      );
+    }
+    return emails;
+  };
+  const add = parse(body.add, 'add');
+  const remove = parse(body.remove, 'remove');
+  if (add.length > 0 && principal.via !== 'web') throw accessExpandForbidden();
+  if (add.length > 0) requirePublisher(principal);
+  const current = await listShares(ctx, artifact.id);
+  if (current.length + add.filter((email) => !current.includes(email)).length > 50) {
+    throw new AppError(400, 'INVALID_SHARES', { en: 'Share with at most 50 people.', zh: '最多分享给 50 个人。' });
+  }
+  await ctx.db.transaction(async (tx) => {
+    if (add.length > 0) {
+      await tx
+        .insert(artifactShares)
+        .values(add.map((email) => ({ artifactId: artifact.id, email, createdBy: principal.user.id })))
+        .onConflictDoNothing();
+    }
+    const removed = remove.filter((email) => current.includes(email));
+    if (removed.length > 0) {
+      await tx
+        .delete(artifactShares)
+        .where(and(eq(artifactShares.artifactId, artifact.id), inArray(artifactShares.email, removed)));
+      await tx
+        .update(artifacts)
+        .set({ accessEpoch: sql`${artifacts.accessEpoch} + 1`, updatedAt: ctx.now() })
+        .where(eq(artifacts.id, artifact.id));
+    }
+  });
+  return getArtifactDetail(ctx, principal, id);
+}
+
+/** Publishes a copy of an earlier version as the new latest version. History is never rewritten. */
+export async function rollback(ctx: AppContext, principal: Principal, id: string, body: Record<string, unknown>) {
+  const artifact = await loadOwned(ctx, id, principal.user.id);
+  const target = Number(body.version);
+  const [source] = Number.isSafeInteger(target)
+    ? await ctx.db
+        .select()
+        .from(versions)
+        .where(and(eq(versions.artifactId, artifact.id), eq(versions.number, target)))
+        .limit(1)
+    : [];
+  if (!source)
+    throw new AppError(404, 'VERSION_NOT_FOUND', { en: 'That version does not exist.', zh: '这个版本不存在。' });
+  if (source.number === artifact.latestVersion) return getArtifactDetail(ctx, principal, id);
+  const files = await ctx.db
+    .select({ path: versionFiles.path, size: versionFiles.size, sha256: versionFiles.sha256 })
+    .from(versionFiles)
+    .where(and(eq(versionFiles.artifactId, artifact.id), eq(versionFiles.version, source.number)));
+  await ctx.db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(artifacts)
+      .set({
+        latestVersion: sql`${artifacts.versionSeq} + 1`,
+        versionSeq: sql`${artifacts.versionSeq} + 1`,
+        routing: source.routing,
+        updatedAt: ctx.now(),
+      })
+      .where(eq(artifacts.id, artifact.id))
+      .returning();
+    const number = updated!.latestVersion;
+    await tx.insert(versions).values({
+      artifactId: artifact.id,
+      number,
+      contentHash: source.contentHash,
+      fileCount: source.fileCount,
+      totalBytes: source.totalBytes,
+      routing: source.routing,
+      createdBy: principal.user.id,
+      createdAt: ctx.now(),
+      secretsAllowed: source.secretsAllowed,
+      restoredFrom: source.number,
+    });
+    await insertVersionFiles(tx, artifact.id, number, files);
+  });
+  return getArtifactDetail(ctx, principal, id);
+}
+
+export async function deleteArtifact(ctx: AppContext, principal: Principal, id: string) {
+  const artifact = await loadOwned(ctx, id, principal.user.id);
+  await ctx.db
+    .update(artifacts)
+    .set({ deletedAt: ctx.now(), updatedAt: ctx.now() })
+    .where(eq(artifacts.id, artifact.id));
+  return { ok: true, id: artifact.id, deleted: true };
+}
+
+export async function restoreArtifact(ctx: AppContext, principal: Principal, id: string) {
+  const artifact = await loadOwned(ctx, id, principal.user.id, { allowDeleted: true });
+  await ctx.db.update(artifacts).set({ deletedAt: null, updatedAt: ctx.now() }).where(eq(artifacts.id, artifact.id));
+  return getArtifactDetail(ctx, principal, id);
+}
+
+/** Removes the artifact, its versions and shares. Blob bytes are reclaimed by a later garbage collector. */
+export async function purgeArtifact(ctx: AppContext, principal: Principal, id: string, body: Record<string, unknown>) {
+  const artifact = await loadOwned(ctx, id, principal.user.id, { allowDeleted: true });
+  if (body.confirm !== artifact.id) {
+    throw new AppError(400, 'CONFIRMATION_REQUIRED', {
+      en: 'Permanent deletion needs { "confirm": "<artifact ID>" }.',
+      zh: '彻底删除需要带上 { "confirm": "<产物 ID>" }。',
+    });
+  }
+  await ctx.db.transaction(async (tx) => {
+    await tx.delete(versionFiles).where(eq(versionFiles.artifactId, artifact.id));
+    await tx.delete(artifacts).where(eq(artifacts.id, artifact.id));
+  });
+  return { ok: true, id: artifact.id, purged: true };
+}

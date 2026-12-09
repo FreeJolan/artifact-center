@@ -137,6 +137,8 @@ export const contentBootstraps = pgTable(
     version: integer('version'),
     userId: text('user_id').notNull(),
     path: text('path').notNull(),
+    /** The artifact's access epoch when the token was issued; narrowing access in between invalidates the token. */
+    accessEpoch: integer('access_epoch').notNull().default(0),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   },
   (t) => [index('content_bootstraps_expires_idx').on(t.expiresAt)],

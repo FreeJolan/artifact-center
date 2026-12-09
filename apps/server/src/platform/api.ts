@@ -1,0 +1,623 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { AppError, isArtifactId } from '@artifact-center/core';
+import {
+  apikey,
+  artifacts,
+  blobs,
+  cliLogins,
+  contentBootstraps,
+  deviceCode as deviceCodeTable,
+  session as sessionTable,
+  signupRules,
+  uploads,
+  user as userTable,
+  verification,
+} from '@artifact-center/db';
+import { APIError } from 'better-auth/api';
+import { and, desc, eq, ilike, inArray, isNull, lt, or, sql, sum } from 'drizzle-orm';
+import { Hono } from 'hono';
+import { CLI_CLIENT_ID } from '../auth/auth';
+import {
+  checkSameOrigin,
+  getPrincipal,
+  loginRequired,
+  type Principal,
+  requireAdmin,
+  requirePrincipal,
+  requirePublisher,
+} from '../auth/principal';
+import { normalizeEmail, roleForEmail } from '../auth/roles';
+import type { AppContext } from '../context';
+import { type Env, notFoundError, readJson } from '../lib/http';
+import {
+  deleteArtifact,
+  getArtifactDetail,
+  listArtifacts,
+  purgeArtifact,
+  restoreArtifact,
+  rollback,
+  updateArtifact,
+  updateShares,
+} from '../services/artifacts';
+import { completeUpload, createUpload, hashToken, putBlob } from '../services/publish';
+
+const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+
+/**
+ * The client address shown on the CLI sign-in confirmation page. On Vercel the platform sets X-Real-IP. Behind a
+ * reverse proxy, the last X-Forwarded-For entry is the one the proxy added; earlier entries come from the client.
+ */
+export function clientIp(headers: Headers, onVercel = Boolean(process.env.VERCEL)): string | null {
+  if (onVercel) return headers.get('x-real-ip');
+  const forwarded = headers.get('x-forwarded-for');
+  return forwarded ? (forwarded.split(',').pop()?.trim() ?? null) : null;
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const left = createHash('sha256').update(a).digest();
+  const right = createHash('sha256').update(b).digest();
+  return timingSafeEqual(left, right);
+}
+
+function webOnly(principal: Principal): void {
+  if (principal.via !== 'web') {
+    throw new AppError(403, 'WEB_ONLY', { en: 'Do this in the web app.', zh: '请在网页上操作。' });
+  }
+}
+
+function authErrorCode(error: unknown): string | undefined {
+  if (!(error instanceof APIError)) return undefined;
+  const body = error.body as { error?: string; code?: string } | undefined;
+  return body?.error ?? body?.code;
+}
+
+async function usageOf(ctx: AppContext, userId: string): Promise<number> {
+  const [row] = await ctx.db
+    .select({ total: sum(artifacts.storageBytes) })
+    .from(artifacts)
+    .where(eq(artifacts.ownerId, userId));
+  return Number(row?.total ?? 0);
+}
+
+export function createApi(ctx: AppContext) {
+  const api = new Hono<Env>();
+
+  api.use('*', async (c, next) => {
+    checkSameOrigin(ctx, c);
+    c.header('Cache-Control', 'no-store');
+    await next();
+  });
+
+  // ---------- Public configuration for the sign-in page ----------
+  api.get('/config', (c) =>
+    c.json({
+      ok: true,
+      signIn: {
+        github: Boolean(ctx.config.github),
+        google: Boolean(ctx.config.google),
+        oidc: ctx.config.oidc ? { name: ctx.config.oidc.name } : null,
+        email: Boolean(ctx.config.email),
+      },
+      contentDomain: ctx.config.filesDomain,
+      version: ctx.version,
+    }),
+  );
+
+  // ---------- CLI sign-in (device authorization) ----------
+  api.post('/cli/login', async (c) => {
+    const body = await readJson(c);
+    const hostname =
+      typeof body.hostname === 'string' && body.hostname.trim() ? body.hostname.trim().slice(0, 100) : 'unknown';
+    const clientVersion =
+      typeof body.clientVersion === 'string' && body.clientVersion.trim()
+        ? body.clientVersion.trim().slice(0, 40)
+        : 'unknown';
+    const started = await ctx.auth.api.deviceCode({ body: { client_id: CLI_CLIENT_ID }, headers: c.req.raw.headers });
+    await ctx.db.insert(cliLogins).values({
+      id: hashToken(started.device_code),
+      hostname,
+      clientVersion,
+      ip: clientIp(c.req.raw.headers),
+      userAgent: c.req.header('user-agent')?.slice(0, 200) ?? null,
+      expiresAt: new Date(ctx.now().getTime() + started.expires_in * 1000),
+    });
+    return c.json({
+      ok: true,
+      deviceCode: started.device_code,
+      userCode: started.user_code,
+      url: started.verification_uri_complete,
+      interval: started.interval,
+      expiresIn: started.expires_in,
+    });
+  });
+
+  api.post('/cli/login/poll', async (c) => {
+    const body = await readJson(c);
+    const deviceCode = typeof body.deviceCode === 'string' ? body.deviceCode : '';
+    let token: string;
+    try {
+      const result = await ctx.auth.api.deviceToken({
+        body: { grant_type: DEVICE_GRANT, device_code: deviceCode, client_id: CLI_CLIENT_ID },
+        headers: c.req.raw.headers,
+      });
+      token = result.access_token;
+    } catch (error) {
+      const code = authErrorCode(error);
+      if (code === 'authorization_pending' || code === 'slow_down') {
+        return c.json({ ok: true, status: 'pending', slowDown: code === 'slow_down' }, 202);
+      }
+      if (code === 'access_denied') {
+        throw new AppError(403, 'LOGIN_DENIED', {
+          en: 'The sign-in was denied in the browser.',
+          zh: '这次登录在浏览器里被拒绝了。',
+        });
+      }
+      if (code === 'expired_token' || code === 'invalid_grant') {
+        throw new AppError(410, 'LOGIN_EXPIRED', {
+          en: 'This sign-in request has expired. Run login again.',
+          zh: '这次登录请求已过期，请重新运行 login。',
+        });
+      }
+      if (error instanceof APIError && error.statusCode === 403) {
+        throw new AppError(403, 'SIGN_IN_NOT_ALLOWED', {
+          en: 'This instance is open to invited people only. Ask an administrator to add your email.',
+          zh: '这个实例只对受邀的人开放。请联系管理员添加你的邮箱。',
+        });
+      }
+      throw error;
+    }
+    const [session] = await ctx.db
+      .select({ id: sessionTable.id, userId: sessionTable.userId })
+      .from(sessionTable)
+      .where(eq(sessionTable.token, token))
+      .limit(1);
+    if (session) {
+      await ctx.db
+        .update(cliLogins)
+        .set({ userId: session.userId, sessionId: session.id })
+        .where(eq(cliLogins.id, hashToken(deviceCode)));
+    }
+    const principal = await getPrincipal(ctx, new Headers({ authorization: `Bearer ${token}` }));
+    return c.json({ ok: true, status: 'approved', token, user: principal?.user ?? null });
+  });
+
+  /** Details of a pending CLI sign-in, for the confirmation page. */
+  api.get('/cli/logins/:userCode', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    const userCode = c.req
+      .param('userCode')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    const [row] = await ctx.db
+      .select({
+        deviceCode: deviceCodeTable.deviceCode,
+        expiresAt: deviceCodeTable.expiresAt,
+        status: deviceCodeTable.status,
+      })
+      .from(deviceCodeTable)
+      .where(eq(deviceCodeTable.userCode, userCode))
+      .limit(1);
+    if (!row || row.expiresAt < ctx.now()) throw notFoundError();
+    const [login] = await ctx.db
+      .select()
+      .from(cliLogins)
+      .where(eq(cliLogins.id, hashToken(row.deviceCode)))
+      .limit(1);
+    return c.json({
+      ok: true,
+      status: row.status,
+      expiresAt: row.expiresAt.toISOString(),
+      hostname: login?.hostname ?? null,
+      clientVersion: login?.clientVersion ?? null,
+      ip: login?.ip ?? null,
+      createdAt: login?.createdAt.toISOString() ?? null,
+    });
+  });
+
+  api.post('/cli/logout', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    await ctx.db.delete(sessionTable).where(eq(sessionTable.id, principal.sessionId));
+    return c.json({ ok: true });
+  });
+
+  // ---------- Current user ----------
+  api.get('/me', async (c) => {
+    const principal = await getPrincipal(ctx, c.req.raw.headers);
+    if (!principal) return c.json({ ok: true, user: null, version: ctx.version });
+    return c.json({
+      ok: true,
+      user: principal.user,
+      via: principal.via,
+      canPublish: principal.user.role !== 'viewer',
+      storage: { used: await usageOf(ctx, principal.user.id), limit: ctx.config.userStorageLimitBytes },
+      version: ctx.version,
+    });
+  });
+
+  // ---------- Publishing ----------
+  api.post('/uploads', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await createUpload(ctx, principal, await readJson(c)));
+  });
+
+  api.put('/uploads/:id/blobs/:sha256', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    await putBlob(ctx, principal, c.req.param('id'), c.req.param('sha256'), c.req.raw.body);
+    return c.json({ ok: true });
+  });
+
+  api.post('/uploads/:id/complete', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await completeUpload(ctx, principal, c.req.param('id')));
+  });
+
+  // ---------- Artifacts ----------
+  api.get('/artifacts', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    const scope = c.req.query('scope') === 'shared' ? 'shared' : 'mine';
+    const result = await listArtifacts(ctx, principal, {
+      scope,
+      deleted: c.req.query('deleted') === '1',
+      cursor: c.req.query('cursor'),
+    });
+    return c.json({ ok: true, ...result });
+  });
+
+  api.get('/artifacts/:id', async (c) => {
+    const principal = await getPrincipal(ctx, c.req.raw.headers);
+    return c.json({ ok: true, artifact: await getArtifactDetail(ctx, principal, c.req.param('id')) });
+  });
+
+  api.patch('/artifacts/:id', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json({ ok: true, artifact: await updateArtifact(ctx, principal, c.req.param('id'), await readJson(c)) });
+  });
+
+  api.post('/artifacts/:id/shares', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json({ ok: true, artifact: await updateShares(ctx, principal, c.req.param('id'), await readJson(c)) });
+  });
+
+  api.post('/artifacts/:id/rollback', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json({ ok: true, artifact: await rollback(ctx, principal, c.req.param('id'), await readJson(c)) });
+  });
+
+  api.delete('/artifacts/:id', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await deleteArtifact(ctx, principal, c.req.param('id')));
+  });
+
+  api.post('/artifacts/:id/restore', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json({ ok: true, artifact: await restoreArtifact(ctx, principal, c.req.param('id')) });
+  });
+
+  api.post('/artifacts/:id/purge', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await purgeArtifact(ctx, principal, c.req.param('id'), await readJson(c)));
+  });
+
+  // ---------- Access tokens (for CI) ----------
+  api.get('/tokens', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    const rows = await ctx.db
+      .select({
+        id: apikey.id,
+        name: apikey.name,
+        start: apikey.start,
+        createdAt: apikey.createdAt,
+        expiresAt: apikey.expiresAt,
+        lastRequest: apikey.lastRequest,
+        enabled: apikey.enabled,
+      })
+      .from(apikey)
+      .where(eq(apikey.referenceId, principal.user.id))
+      .orderBy(desc(apikey.createdAt));
+    return c.json({ ok: true, tokens: rows });
+  });
+
+  api.post('/tokens', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    requirePublisher(principal);
+    const body = await readJson(c);
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 60) : '';
+    const days = Number(body.expiresInDays ?? 90);
+    if (!name) throw new AppError(400, 'INVALID_NAME', { en: 'Give the token a name.', zh: '给令牌起个名字。' });
+    if (!Number.isInteger(days) || days < 7 || days > 365) {
+      throw new AppError(400, 'INVALID_EXPIRY', { en: 'Tokens last 7 to 365 days.', zh: '令牌有效期为 7 到 365 天。' });
+    }
+    const created = await ctx.auth.api.createApiKey({
+      body: { name, expiresIn: days * 86400, userId: principal.user.id },
+    });
+    return c.json({
+      ok: true,
+      token: { id: created.id, name: created.name, key: created.key, expiresAt: created.expiresAt },
+    });
+  });
+
+  api.delete('/tokens/:id', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    await ctx.db.delete(apikey).where(and(eq(apikey.id, c.req.param('id')), eq(apikey.referenceId, principal.user.id)));
+    return c.json({ ok: true });
+  });
+
+  // ---------- Signed-in devices ----------
+  api.get('/sessions', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    const rows = await ctx.db
+      .select({
+        id: sessionTable.id,
+        createdAt: sessionTable.createdAt,
+        expiresAt: sessionTable.expiresAt,
+        userAgent: sessionTable.userAgent,
+        ip: sessionTable.ipAddress,
+        hostname: cliLogins.hostname,
+        clientVersion: cliLogins.clientVersion,
+      })
+      .from(sessionTable)
+      .leftJoin(cliLogins, eq(cliLogins.sessionId, sessionTable.id))
+      .where(eq(sessionTable.userId, principal.user.id))
+      .orderBy(desc(sessionTable.createdAt));
+    return c.json({
+      ok: true,
+      sessions: rows
+        .filter((row) => row.expiresAt > ctx.now())
+        .map((row) => ({ ...row, kind: row.hostname ? 'cli' : 'browser', current: row.id === principal.sessionId })),
+    });
+  });
+
+  api.delete('/sessions/:id', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    await ctx.db
+      .delete(sessionTable)
+      .where(and(eq(sessionTable.id, c.req.param('id')), eq(sessionTable.userId, principal.user.id)));
+    return c.json({ ok: true });
+  });
+
+  // ---------- Administration ----------
+  const admin = new Hono<Env>();
+  admin.use('*', async (c, next) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    requireAdmin(principal);
+    await next();
+  });
+
+  admin.get('/signup-rules', async (c) => {
+    const rows = await ctx.db.select().from(signupRules).orderBy(signupRules.kind, signupRules.value);
+    return c.json({
+      ok: true,
+      rules: rows,
+      fromEnvironment: {
+        emails: ctx.config.signupEmails,
+        domains: ctx.config.signupDomains,
+        admins: ctx.config.adminEmails,
+      },
+    });
+  });
+
+  const parseRule = (body: Record<string, unknown>) => {
+    const kind = body.kind === 'domain' ? 'domain' : body.kind === 'email' ? 'email' : null;
+    const value = typeof body.value === 'string' ? body.value.trim().toLowerCase().replace(/^@/, '') : '';
+    const valid =
+      kind === 'email'
+        ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+        : kind === 'domain' && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(value);
+    if (!kind || !valid) {
+      throw new AppError(400, 'INVALID_RULE', {
+        en: 'Give an email address or a domain such as example.com.',
+        zh: '请填写邮箱，或者 example.com 这样的域名。',
+      });
+    }
+    return { kind, value } as const;
+  };
+
+  admin.post('/signup-rules', async (c) => {
+    const principal = (await getPrincipal(ctx, c.req.raw.headers))!;
+    const rule = parseRule(await readJson(c));
+    await ctx.db
+      .insert(signupRules)
+      .values({ ...rule, createdBy: principal.user.id })
+      .onConflictDoNothing();
+    return c.json({ ok: true });
+  });
+
+  admin.delete('/signup-rules', async (c) => {
+    const rule = parseRule(await readJson(c));
+    await ctx.db.delete(signupRules).where(and(eq(signupRules.kind, rule.kind), eq(signupRules.value, rule.value)));
+    // Apply the change to people already signed in, not only at their next sign-in.
+    const affected = await ctx.db
+      .select({ id: userTable.id, email: userTable.email, role: userTable.role })
+      .from(userTable)
+      .where(
+        and(
+          eq(userTable.roleSource, 'auto'),
+          rule.kind === 'email' ? eq(userTable.email, rule.value) : ilike(userTable.email, `%@${rule.value}`),
+        ),
+      );
+    let changed = 0;
+    for (const person of affected) {
+      const role = await roleForEmail(ctx.db, ctx.config, person.email);
+      if (role === person.role) continue;
+      changed += 1;
+      await ctx.db.transaction(async (tx) => {
+        await tx
+          .update(userTable)
+          .set({ role: role ?? 'viewer' })
+          .where(eq(userTable.id, person.id));
+        // Without publish rights, CI tokens are useless; without any access, sessions end too.
+        if (role !== 'admin' && role !== 'member') await tx.delete(apikey).where(eq(apikey.referenceId, person.id));
+        if (!role) await tx.delete(sessionTable).where(eq(sessionTable.userId, person.id));
+      });
+    }
+    return c.json({ ok: true, changed });
+  });
+
+  admin.get('/users', async (c) => {
+    const q = (c.req.query('q') ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/[%_\\]/g, '');
+    const rows = await ctx.db
+      .select({
+        id: userTable.id,
+        name: userTable.name,
+        email: userTable.email,
+        image: userTable.image,
+        role: userTable.role,
+        roleSource: userTable.roleSource,
+        disabledAt: userTable.disabledAt,
+        createdAt: userTable.createdAt,
+      })
+      .from(userTable)
+      .where(q ? or(ilike(userTable.email, `%${q}%`), ilike(userTable.name, `%${q}%`)) : undefined)
+      .orderBy(desc(userTable.createdAt))
+      .limit(200);
+    return c.json({ ok: true, users: rows });
+  });
+
+  admin.patch('/users/:id', async (c) => {
+    const principal = (await getPrincipal(ctx, c.req.raw.headers))!;
+    const id = c.req.param('id');
+    const body = await readJson(c);
+    const [target] = await ctx.db.select().from(userTable).where(eq(userTable.id, id)).limit(1);
+    if (!target) throw notFoundError();
+    if (ctx.config.adminEmails.includes(normalizeEmail(target.email))) {
+      throw new AppError(400, 'BUILT_IN_ADMIN', {
+        en: 'Administrators listed in ADMIN_EMAILS cannot be changed here.',
+        zh: 'ADMIN_EMAILS 里的管理员不能在这里修改。',
+      });
+    }
+    const patch: Partial<typeof userTable.$inferInsert> = {};
+    if (body.role !== undefined) {
+      if (body.role === 'auto') patch.roleSource = 'auto';
+      else if (body.role === 'admin' || body.role === 'member' || body.role === 'viewer') {
+        patch.role = body.role;
+        patch.roleSource = 'admin';
+      } else {
+        throw new AppError(400, 'INVALID_ROLE', { en: 'Unknown role.', zh: '不认识的角色。' });
+      }
+    }
+    if (body.disabled !== undefined) {
+      if (id === principal.user.id) {
+        throw new AppError(400, 'CANNOT_DISABLE_SELF', { en: 'You cannot disable yourself.', zh: '不能停用你自己。' });
+      }
+      patch.disabledAt = body.disabled === true ? ctx.now() : null;
+    }
+    await ctx.db.transaction(async (tx) => {
+      if (Object.keys(patch).length > 0) await tx.update(userTable).set(patch).where(eq(userTable.id, id));
+      if (patch.disabledAt) {
+        await tx.delete(sessionTable).where(eq(sessionTable.userId, id));
+        await tx.delete(apikey).where(eq(apikey.referenceId, id));
+      }
+    });
+    return c.json({ ok: true });
+  });
+
+  admin.post('/artifacts/:id/block', async (c) => {
+    const id = c.req.param('id');
+    const body = await readJson(c);
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+    if (!reason) throw new AppError(400, 'REASON_REQUIRED', { en: 'Give a reason.', zh: '请填写原因。' });
+    if (!isArtifactId(id)) throw notFoundError();
+    const updated = await ctx.db
+      .update(artifacts)
+      .set({ blockedAt: ctx.now(), blockedReason: reason })
+      .where(eq(artifacts.id, id))
+      .returning({ id: artifacts.id });
+    if (updated.length === 0) throw notFoundError();
+    return c.json({ ok: true });
+  });
+
+  admin.post('/artifacts/:id/unblock', async (c) => {
+    const id = c.req.param('id');
+    if (!isArtifactId(id)) throw notFoundError();
+    const updated = await ctx.db
+      .update(artifacts)
+      .set({ blockedAt: null, blockedReason: null })
+      .where(eq(artifacts.id, id))
+      .returning({ id: artifacts.id });
+    if (updated.length === 0) throw notFoundError();
+    return c.json({ ok: true });
+  });
+
+  api.route('/admin', admin);
+
+  api.all('*', () => {
+    throw notFoundError();
+  });
+
+  return api;
+}
+
+/** Hourly housekeeping: expired upload sessions (and their unregistered objects), bootstrap tokens, and sign-in records. */
+export async function runHourlyCleanup(ctx: AppContext) {
+  const now = ctx.now();
+  const started = Date.now();
+  let objects = 0;
+  let removedUploads = 0;
+  // Work in batches until done or until the time budget (well under the function timeout) is used.
+  while (Date.now() - started < 120_000) {
+    const expired = await ctx.db
+      .select({ id: uploads.id, pending: uploads.pending, status: uploads.status })
+      .from(uploads)
+      .where(lt(uploads.expiresAt, now))
+      .limit(500);
+    if (expired.length === 0) break;
+    for (const upload of expired) {
+      if (upload.status !== 'open') continue;
+      for (const target of Object.values(upload.pending)) {
+        const [registered] = await ctx.db
+          .select({ key: blobs.storageKey })
+          .from(blobs)
+          .where(eq(blobs.storageKey, target.key))
+          .limit(1);
+        if (!registered) {
+          await ctx.store.delete(target.key).catch(() => {});
+          objects += 1;
+        }
+      }
+    }
+    await ctx.db.delete(uploads).where(
+      inArray(
+        uploads.id,
+        expired.map((upload) => upload.id),
+      ),
+    );
+    removedUploads += expired.length;
+  }
+  const bootstraps = await ctx.db
+    .delete(contentBootstraps)
+    .where(lt(contentBootstraps.expiresAt, now))
+    .returning({ id: contentBootstraps.id });
+  // Sign-in context is kept while its CLI session exists.
+  const logins = await ctx.db
+    .delete(cliLogins)
+    .where(
+      or(
+        and(isNull(cliLogins.sessionId), lt(cliLogins.expiresAt, now)),
+        sql`${cliLogins.sessionId} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${sessionTable} WHERE ${sessionTable.id} = ${cliLogins.sessionId})`,
+      ),
+    )
+    .returning({ id: cliLogins.id });
+  await ctx.db.delete(deviceCodeTable).where(lt(deviceCodeTable.expiresAt, now));
+  await ctx.db.delete(verification).where(lt(verification.expiresAt, now));
+  return { uploads: removedUploads, objects, bootstraps: bootstraps.length, cliLogins: logins.length };
+}
+
+export function cronRoutes(ctx: AppContext) {
+  const cron = new Hono<Env>();
+  cron.get('/hourly', async (c) => {
+    const expected = ctx.config.cronSecret;
+    if (!expected || !safeEqual(c.req.header('authorization') ?? '', `Bearer ${expected}`)) throw loginRequired();
+    return c.json({ ok: true, ...(await runHourlyCleanup(ctx)) });
+  });
+  return cron;
+}
