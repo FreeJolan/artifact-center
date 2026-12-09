@@ -4,7 +4,7 @@ import { ARTIFACT_ID_PATTERN } from '@artifact-center/core';
 import { CliError, type ParsedArgs, splitEmails } from './args';
 import { collect } from './collect';
 import { loadProfile, type Profile, tokenFromEnv, updateProfile } from './config';
-import { type Auth, authHeaders, CLI_VERSION, call, USER_AGENT } from './http';
+import { type Auth, authHeaders, CLI_VERSION, call, describeFetchError, USER_AGENT } from './http';
 
 // biome-ignore lint/suspicious/noExplicitAny: server responses are untyped JSON that the CLI passes through.
 type Json = Record<string, any>;
@@ -126,7 +126,7 @@ async function putBlob(item: Json, data: Uint8Array, auth: Auth): Promise<void> 
       }
     } catch (error) {
       if (error instanceof CliError) throw error;
-      last = (error as Error).message;
+      last = describeFetchError(error);
     }
     await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
   }
