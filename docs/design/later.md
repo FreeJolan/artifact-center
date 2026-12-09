@@ -48,7 +48,7 @@ An artifact can hold its content in several languages. Each language has its own
 - **Turning it on:** `CUSTOM_DOMAINS=true`, and `CUSTOM_DOMAIN_TARGET`, the host name people point their DNS at (a CNAME, or for an apex domain the A records of the deployment).
 - **Connecting a domain:** in the details panel, people who manage the artifact enter the domain. The app shows two records: the CNAME (or A records) to `CUSTOM_DOMAIN_TARGET`, and a TXT record `_artifact-center.<domain>` with a token, which proves control. "Check" looks both up; when they match the domain becomes active. At most 5 domains per artifact, and a domain belongs to one artifact.
 - **TLS:**
-  - On Vercel, the app adds the domain to its project through the Vercel API (`VERCEL_TOKEN`, `VERCEL_PROJECT_ID`, optional `VERCEL_TEAM_ID`), and Vercel issues the certificate.
+  - On Vercel, the app adds the domain to its project through the Vercel API (`VERCEL_DOMAINS_TOKEN`, `VERCEL_PROJECT_ID`, optional `VERCEL_TEAM_ID`), and Vercel issues the certificate.
   - With Docker, the reverse proxy issues certificates on demand. Caddy's `on_demand_tls` asks `GET /api/v1/domains/allowed?domain=…`, which answers 200 only for active domains. The docs include the Caddyfile.
 - **Serving:** the gateway looks the Host up in `custom_domains` (cached for 60 seconds) and serves the artifact like its public host, with the same headers, without the entry script, and with `Content-Security-Policy: frame-ancestors` left open (it is a site of its own). Removing the domain, making the artifact private, or deleting it stops it within a minute.
 - **Data:** `custom_domains (domain, artifact_id, token, status, checked_at, created_by, created_at)`.

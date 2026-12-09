@@ -19,6 +19,7 @@ import type { AppContext } from '../context';
 import { hostOf, requestIp } from '../lib/http';
 import type { ArtifactRow } from '../services/access';
 import { loadArtifact } from '../services/access';
+import { artifactForDomain } from '../services/domains';
 import { LINK_PRINCIPAL, linkValidUntil, openLink } from '../services/links';
 import { hashToken, languageLine } from '../services/publish';
 import { recordView } from '../services/views';
@@ -183,8 +184,18 @@ export function createGateway(ctx: AppContext) {
   const { config } = ctx;
 
   app.all('*', async (c) => {
-    const target = parseContentHost(hostOf(c.req.raw), config.filesDomain);
+    let target = parseContentHost(hostOf(c.req.raw), config.filesDomain);
     if (target === 'apex') return redirect(`${config.appUrl}/`);
+    // A custom domain serves its public artifact's latest version, as a site of its own: no entry script, no access
+    // cookies, nothing under /_artc.
+    let custom = false;
+    if (!target && config.customDomains) {
+      const artifact = await artifactForDomain(ctx, hostOf(c.req.raw) ?? '');
+      if (artifact && !new URL(c.req.url).pathname.startsWith('/_artc/')) {
+        target = { artifactId: artifact.id, version: null, lang: null };
+        custom = true;
+      }
+    }
     if (!target) return NOT_FOUND();
     const url = new URL(c.req.url);
     const headers = c.req.raw.headers;
@@ -358,7 +369,7 @@ export function createGateway(ctx: AppContext) {
             : { ip: requestIp(c), userAgent: headers.get('user-agent') },
       );
     }
-    return serveFile(ctx, c.req.raw, artifact, target.version, file, resolution.status, isPublic);
+    return serveFile(ctx, c.req.raw, artifact, target.version, file, resolution.status, isPublic, !custom);
   });
 
   app.onError((error) => {
@@ -445,6 +456,8 @@ async function serveFile(
   file: FileEntry,
   status: 200 | 404,
   isPublic: boolean,
+  /** The entry script goes into pages on the content domain only. */
+  withEntryScript = true,
 ): Promise<Response> {
   const headers: Record<string, string> = { ...baseHeaders(), 'Content-Type': file.contentType };
   if (isPublic) {
@@ -478,7 +491,7 @@ async function serveFile(
     if (presigned) return redirect(presigned);
   }
 
-  const inject = artifact.kind === 'site' && file.contentType.startsWith('text/html');
+  const inject = withEntryScript && artifact.kind === 'site' && file.contentType.startsWith('text/html');
   const etag = inject ? `"${file.sha256}-${ENTRY_SCRIPT_VERSION}"` : `"${file.sha256}"`;
   headers.ETag = etag;
   if (status === 200 && request.headers.get('if-none-match') === etag) {

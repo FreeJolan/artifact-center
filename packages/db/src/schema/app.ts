@@ -464,6 +464,27 @@ export const userPreferences = pgTable('user_preferences', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+/**
+ * Custom domains (design "later", section 4): a domain serves one public artifact once its DNS proves control (a TXT
+ * record with `token`) and points at the instance.
+ */
+export const customDomains = pgTable(
+  'custom_domains',
+  {
+    domain: text('domain').primaryKey(),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    token: text('token').notNull(),
+    status: text('status').$type<'pending' | 'active'>().notNull().default('pending'),
+    lastError: text('last_error'),
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
+    createdBy: text('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('custom_domains_artifact_idx').on(t.artifactId)],
+);
+
 /** A storage limit for one person or one team, set by an administrator. */
 export const quotaOverrides = pgTable(
   'quota_overrides',

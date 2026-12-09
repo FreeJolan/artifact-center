@@ -48,6 +48,10 @@ export interface Config {
   allowPrivateWebhooks: boolean;
   /** Days the access log keeps records. */
   accessLogDays: number;
+  /** Custom domains for public artifacts: on when set; `target` is the host name people point their DNS at. */
+  customDomains: { target: string } | null;
+  /** On Vercel: lets the app add custom domains to its own project (it issues their certificates). */
+  vercel: { token: string; projectId: string; teamId: string | null } | null;
 }
 
 export class ConfigError extends Error {
@@ -211,6 +215,18 @@ export function loadConfig(env: Env = process.env): Config {
   if (!Number.isInteger(accessLogDays) || accessLogDays < 1 || accessLogDays > 3650)
     problems.push('ACCESS_LOG_DAYS must be a whole number of days from 1 to 3650.');
 
+  let customDomains: Config['customDomains'] = null;
+  if (env.CUSTOM_DOMAINS === 'true') {
+    const target = env.CUSTOM_DOMAIN_TARGET?.trim().toLowerCase().replace(/\.$/, '');
+    if (!target)
+      problems.push('CUSTOM_DOMAINS=true needs CUSTOM_DOMAIN_TARGET, the host name people point their DNS at.');
+    else customDomains = { target };
+  }
+  const vercel =
+    env.VERCEL_DOMAINS_TOKEN && env.VERCEL_PROJECT_ID
+      ? { token: env.VERCEL_DOMAINS_TOKEN, projectId: env.VERCEL_PROJECT_ID, teamId: env.VERCEL_TEAM_ID || null }
+      : null;
+
   if (problems.length > 0) throw new ConfigError(problems);
 
   return {
@@ -237,5 +253,7 @@ export function loadConfig(env: Env = process.env): Config {
     blobCacheBytes: Math.max(0, blobCacheMb) * MiB,
     allowPrivateWebhooks: env.WEBHOOK_ALLOW_PRIVATE_NETWORKS === 'true',
     accessLogDays,
+    customDomains,
+    vercel,
   };
 }

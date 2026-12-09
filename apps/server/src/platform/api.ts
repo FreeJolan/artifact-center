@@ -51,6 +51,7 @@ import {
   replyAndNotify,
   updateComment,
 } from '../services/comments';
+import { addDomain, checkDomain, isAllowedDomain, listDomains, removeDomain } from '../services/domains';
 import { createLink, deleteOldLinks, listLinks, revokeLink } from '../services/links';
 import {
   getSettings,
@@ -139,6 +140,7 @@ export function createApi(ctx: AppContext) {
         email: Boolean(ctx.config.email),
       },
       contentDomain: ctx.config.filesDomain,
+      customDomains: ctx.config.customDomains ? { target: ctx.config.customDomains.target } : null,
       version: ctx.version,
     }),
   );
@@ -361,6 +363,35 @@ export function createApi(ctx: AppContext) {
   });
 
   // ---------- Comments ----------
+  // ---------- Custom domains ----------
+  api.get('/artifacts/:id/domains', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await listDomains(ctx, principal, c.req.param('id')));
+  });
+
+  // Connecting a domain publishes the artifact somewhere new: web sessions only.
+  api.post('/artifacts/:id/domains', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json(await addDomain(ctx, principal, c.req.param('id'), (await readJson(c)).domain));
+  });
+
+  api.post('/domains/:domain/check', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json(await checkDomain(ctx, principal, c.req.param('domain')));
+  });
+
+  api.delete('/domains/:domain', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await removeDomain(ctx, principal, c.req.param('domain')));
+  });
+
+  // For reverse proxies that issue certificates on demand (Caddy: on_demand_tls { ask … }).
+  api.get('/domains/allowed', async (c) =>
+    (await isAllowedDomain(ctx, c.req.query('domain'))) ? c.text('ok') : c.text('unknown domain', 404),
+  );
+
   // ---------- Views ----------
   api.post('/artifacts/:id/viewed', async (c) => {
     const principal = await getPrincipal(ctx, c.req.raw.headers);
