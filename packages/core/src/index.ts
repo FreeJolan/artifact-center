@@ -3,6 +3,7 @@ export * from './errors';
 export * from './hosts';
 export * from './html';
 export * from './ids';
+export * from './labels';
 export * from './manifest';
 export * from './mime';
 export * from './range';

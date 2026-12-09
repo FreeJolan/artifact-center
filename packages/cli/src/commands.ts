@@ -182,6 +182,8 @@ export async function deploy(server: string, args: ParsedArgs, log: Log): Promis
     allowSecrets: options['allow-secrets'] === true,
     force: options.force === true,
     team: typeof options.team === 'string' ? options.team : undefined,
+    description: typeof options.description === 'string' ? options.description : undefined,
+    tags: typeof options.tags === 'string' ? options.tags : undefined,
   };
   const plan = await authed<Json>(server, auth, 'POST', '/api/v1/uploads', request);
   let result: Json;
@@ -308,17 +310,22 @@ export async function whoami(server: string): Promise<Json> {
 
 export async function list(server: string, args: ParsedArgs): Promise<Json> {
   const auth = await requireAuth(server, { startSignIn: false });
+  // Filters: --tag <tag>, --search <text in the title or description>.
+  const filter = new URLSearchParams();
+  if (typeof args.options.tag === 'string') filter.set('tag', args.options.tag);
+  if (typeof args.options.search === 'string') filter.set('q', args.options.search);
+  const and = filter.size > 0 ? `&${filter}` : '';
   if (typeof args.options.team === 'string') {
     const team = encodeURIComponent(args.options.team);
-    const live = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?team=${team}`);
+    const live = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?team=${team}${and}`);
     if (!args.options.all) return { ok: true, artifacts: live.artifacts, nextCursor: live.nextCursor };
-    const deleted = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?team=${team}&deleted=1`);
+    const deleted = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?team=${team}&deleted=1${and}`);
     return { ok: true, artifacts: [...live.artifacts, ...deleted.artifacts], nextCursor: live.nextCursor };
   }
   const query = args.options.shared ? 'scope=shared' : args.options.all ? 'deleted=1' : 'scope=mine';
-  const mine = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?${query}`);
+  const mine = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?${query}${and}`);
   if (args.options.all && !args.options.shared) {
-    const live = await authed<Json>(server, auth, 'GET', '/api/v1/artifacts?scope=mine');
+    const live = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?scope=mine${and}`);
     return { ok: true, artifacts: [...live.artifacts, ...mine.artifacts], nextCursor: live.nextCursor };
   }
   return { ok: true, artifacts: mine.artifacts, nextCursor: mine.nextCursor };
@@ -329,6 +336,24 @@ export async function info(server: string, args: ParsedArgs): Promise<Json> {
   if (!ref) throw new CliError('INVALID_ARGUMENT', 'Usage: info <link>');
   const auth = await requireAuth(server, { startSignIn: false });
   return authed<Json>(server, auth, 'GET', `/api/v1/artifacts/${parseArtifactRef(ref)}`);
+}
+
+/** Changes the title, description or tags without publishing a new version. */
+export async function edit(server: string, args: ParsedArgs): Promise<Json> {
+  const ref = args.positional[1];
+  const { title, description, tags } = args.options;
+  const patch: Json = {};
+  if (typeof title === 'string') patch.title = title;
+  if (typeof description === 'string') patch.description = description;
+  if (typeof tags === 'string') patch.tags = tags;
+  if (!ref || Object.keys(patch).length === 0) {
+    throw new CliError(
+      'INVALID_ARGUMENT',
+      'Usage: edit <link> [--title <title>] [--description <text>] [--tags <tags>]',
+    );
+  }
+  const auth = await requireAuth(server, { startSignIn: false });
+  return authed<Json>(server, auth, 'PATCH', `/api/v1/artifacts/${parseArtifactRef(ref)}`, patch);
 }
 
 export async function remove(server: string, args: ParsedArgs): Promise<Json> {

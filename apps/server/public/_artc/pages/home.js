@@ -111,6 +111,48 @@ export async function homePage(scope, teamSlug = null) {
   });
   let items = [];
   let nextCursor = null;
+  const urlTag = params.get('tag');
+  /** The tag (from the URL, or a `#tag` word in the search box) and the other words. */
+  const filters = () => {
+    const words = search.value.trim().split(/\s+/).filter(Boolean);
+    const hashTag = words.find((word) => word.startsWith('#') && word.length > 1);
+    return {
+      tag: hashTag ? hashTag.slice(1).toLowerCase() : urlTag,
+      q: words.filter((word) => !word.startsWith('#')).join(' '),
+    };
+  };
+  const withTag = (tag) => {
+    const next = new URLSearchParams(location.search);
+    if (tag) next.set('tag', tag);
+    else next.delete('tag');
+    const query = next.toString();
+    return `${basePath}${query ? `?${query}` : ''}`;
+  };
+  const tagChip = urlTag
+    ? h(
+        'div',
+        { class: 'filter-row' },
+        h(
+          'span',
+          { class: 'chip chip-tag is-filter' },
+          `#${urlTag}`,
+          h(
+            'a',
+            {
+              class: 'chip-clear',
+              href: withTag(null),
+              'aria-label': t('list.clearTag'),
+              title: t('list.clearTag'),
+              onclick: (event) => {
+                event.preventDefault();
+                navigate(withTag(null));
+              },
+            },
+            icon('close'),
+          ),
+        ),
+      )
+    : null;
 
   const tabs =
     manager && scope !== 'shared'
@@ -170,6 +212,7 @@ export async function homePage(scope, teamSlug = null) {
         { class: 'workspace-list' },
         h('div', { class: 'list-head' }, title, h('label', { class: 'search' }, icon('search'), search)),
         tabs,
+        tagChip,
         list,
         more,
       ),
@@ -178,19 +221,16 @@ export async function homePage(scope, teamSlug = null) {
   );
 
   const draw = () => {
-    const query = search.value.trim().toLowerCase();
-    const shown = items.filter((item) => !query || item.title.toLowerCase().includes(query) || item.id.includes(query));
     clear(list);
+    const { tag, q } = filters();
     if (items.length === 0) {
-      list.append(emptyState(scope, showDeleted, team));
-      return;
-    }
-    if (shown.length === 0) {
-      list.append(h('p', { class: 'muted list-empty' }, t('list.noMatch')));
+      list.append(
+        tag || q ? h('p', { class: 'muted list-empty' }, t('list.noMatch')) : emptyState(scope, showDeleted, team),
+      );
       return;
     }
     const selected = location.hash.slice(1);
-    for (const item of shown) {
+    for (const item of items) {
       const row = h(
         'button',
         {
@@ -204,8 +244,16 @@ export async function homePage(scope, teamSlug = null) {
           'span',
           { class: 'row-main' },
           h('span', { class: 'row-title' }, item.title),
+          item.description ? h('span', { class: 'row-sub row-desc' }, item.description) : null,
           scope !== 'mine' && item.owner
             ? h('span', { class: 'row-sub' }, t('list.by', { name: item.owner.name || item.owner.email }))
+            : null,
+          item.tags?.length
+            ? h(
+                'span',
+                { class: 'row-tags' },
+                item.tags.map((tag) => h('span', { class: 'chip chip-tag' }, `#${tag}`)),
+              )
             : null,
         ),
         visibilityChip(item),
@@ -230,8 +278,14 @@ export async function homePage(scope, teamSlug = null) {
             ? { deleted: '1' }
             : { scope: 'mine' },
     );
+    const { tag, q } = filters();
+    if (tag) query.set('tag', tag);
+    if (q) query.set('q', q);
     if (cursor) query.set('cursor', cursor);
+    const requested = search.value;
     const result = await api(`/artifacts?${query}`);
+    // A newer search started while this one was loading.
+    if (search.value !== requested) return;
     items = cursor ? [...items, ...result.artifacts] : result.artifacts;
     nextCursor = result.nextCursor;
     more.hidden = !nextCursor;
@@ -282,7 +336,11 @@ export async function homePage(scope, teamSlug = null) {
     { signal: leave.signal },
   );
 
-  search.addEventListener('input', draw);
+  let searchTimer = 0;
+  search.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => load().catch(showError), 250);
+  });
   more.addEventListener('click', () => load(nextCursor).catch(showError));
   try {
     await load();
@@ -318,6 +376,13 @@ function emptyState(scope, deleted, team) {
     commandBox(installCommand()),
     h('p', { class: 'quote' }, t('landing.prompt')),
   );
+}
+
+/** The list a tag link filters: the artifact's team space, the shared list, or the personal list. */
+function tagBase(artifact) {
+  if (artifact.team) return `/teams/${artifact.team.slug}`;
+  if (location.pathname === '/shared') return '/shared';
+  return '/';
 }
 
 /** The detail panel for one artifact the user owns. */
@@ -375,6 +440,74 @@ async function openDetail(id, panel, { onChange, onClose }) {
     saveTitle.addEventListener('click', () =>
       run(() => api(`/artifacts/${id}`, { method: 'PATCH', body: { title: titleInput.value.trim() } }), t('saved')),
     );
+
+    // Description and tags: edited by people who manage the artifact, shown to everyone else when set.
+    const tagLink = (tag) =>
+      h(
+        'a',
+        {
+          class: 'chip chip-tag',
+          href: `${tagBase(artifact)}?tag=${encodeURIComponent(tag)}`,
+          onclick: (event) => {
+            event.preventDefault();
+            navigate(`${tagBase(artifact)}?tag=${encodeURIComponent(tag)}`);
+          },
+        },
+        `#${tag}`,
+      );
+    let about = null;
+    if (manage && !deleted) {
+      const descriptionInput = h('textarea', {
+        class: 'input description-input',
+        id: 'detail-description',
+        rows: 2,
+        maxlength: 500,
+        placeholder: t('detail.descriptionPlaceholder'),
+      });
+      descriptionInput.value = artifact.description ?? '';
+      const tagsInput = h('input', {
+        class: 'input',
+        id: 'detail-tags',
+        value: (artifact.tags ?? []).join(', '),
+        placeholder: t('detail.tagsPlaceholder'),
+        autocomplete: 'off',
+      });
+      const saveAbout = h('button', { class: 'button button-small', type: 'button', hidden: true }, t('save'));
+      const changed = () => {
+        saveAbout.hidden =
+          descriptionInput.value.trim() === (artifact.description ?? '') &&
+          tagsInput.value.trim() === (artifact.tags ?? []).join(', ');
+      };
+      descriptionInput.addEventListener('input', changed);
+      tagsInput.addEventListener('input', changed);
+      saveAbout.addEventListener('click', () =>
+        run(
+          () =>
+            api(`/artifacts/${id}`, {
+              method: 'PATCH',
+              body: { description: descriptionInput.value, tags: tagsInput.value },
+            }),
+          t('saved'),
+        ),
+      );
+      about = h(
+        'div',
+        { class: 'detail-about' },
+        h('label', { class: 'label', for: 'detail-description' }, t('detail.description')),
+        descriptionInput,
+        h('label', { class: 'label', for: 'detail-tags' }, t('detail.tags')),
+        tagsInput,
+        artifact.tags?.length ? h('div', { class: 'row-tags' }, artifact.tags.map(tagLink)) : null,
+        h('div', { class: 'link-actions' }, saveAbout),
+      );
+    } else if (artifact.description || artifact.tags?.length) {
+      about = h(
+        'div',
+        { class: 'detail-about' },
+        artifact.description ? h('p', { class: 'detail-description' }, artifact.description) : null,
+        artifact.tags?.length ? h('div', { class: 'row-tags' }, artifact.tags.map(tagLink)) : null,
+      );
+    }
 
     const links = h(
       'div',
@@ -822,6 +955,7 @@ async function openDetail(id, panel, { onChange, onClose }) {
       panel,
       h('div', { class: 'panel-head' }, h('label', { class: 'label', for: 'detail-title' }, t('detail.title')), close),
       h('div', { class: 'field-row' }, titleInput, saveTitle),
+      about,
       deleted ? h('p', { class: 'notice notice-warning' }, t('detail.deletedNotice')) : null,
       artifact.blocked ? h('p', { class: 'notice notice-error' }, t('detail.blockedNotice')) : null,
       deleted ? null : links,

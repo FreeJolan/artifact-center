@@ -1,4 +1,5 @@
 import type { ArtifactKind, RoutingMode } from '@artifact-center/core';
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
@@ -76,6 +77,10 @@ export const artifacts = pgTable(
     teamId: text('team_id').references(() => teams.id),
     kind: text('kind').$type<ArtifactKind>().notNull(),
     title: text('title').notNull(),
+    /** Plain text, at most 500 characters. */
+    description: text('description').notNull().default(''),
+    /** Lower-case tags, at most 10. */
+    tags: text('tags').array().notNull().default(sql`'{}'::text[]`),
     visibility: text('visibility').$type<Visibility>().notNull().default('private'),
     routing: text('routing').$type<RoutingMode>().notNull().default('static'),
     /** Bumped whenever access is narrowed, which invalidates every content cookie issued before. */
@@ -93,6 +98,7 @@ export const artifacts = pgTable(
   (t) => [
     index('artifacts_owner_updated_idx').on(t.ownerId, t.updatedAt.desc()),
     index('artifacts_team_updated_idx').on(t.teamId, t.updatedAt.desc()),
+    index('artifacts_tags_idx').using('gin', t.tags),
   ],
 );
 
@@ -302,6 +308,10 @@ export interface UploadRequest {
   /** Null: keep the artifact's current mode (new artifacts default to static). */
   routing: RoutingMode | null;
   allowSecrets: boolean;
+  /** Null: keep the artifact's current description (new artifacts have none). */
+  description?: string | null;
+  /** Null: keep the artifact's current tags. */
+  tags?: string[] | null;
   /** For a new artifact: the ID of the team space it is published to. */
   teamId?: string | null;
 }

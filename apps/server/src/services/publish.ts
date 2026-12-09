@@ -12,7 +12,9 @@ import {
   MiB,
   newArtifactId,
   newUploadId,
+  normalizeDescription,
   normalizeManifest,
+  normalizeTags,
   normalizeTitle,
   type RoutingMode,
   UPLOAD_ID_RE,
@@ -55,6 +57,8 @@ export interface PublishResult {
   artifactId: string;
   version: number;
   title: string;
+  description: string;
+  tags: string[];
   kind: ArtifactKind;
   viewUrl: string;
   url: string;
@@ -149,6 +153,9 @@ export function parseUploadRequest(
     artifactId,
     force: body.force === true,
     team: (body.team as string | undefined) ?? null,
+    description:
+      body.description === undefined || body.description === null ? null : normalizeDescription(body.description),
+    tags: body.tags === undefined || body.tags === null ? null : normalizeTags(body.tags),
   };
 }
 
@@ -258,6 +265,8 @@ function resultOf(
     artifactId: artifact.id,
     version,
     title: artifact.title,
+    description: artifact.description,
+    tags: artifact.tags,
     kind: artifact.kind,
     ...artifactLinks(ctx, artifact.id, version),
     visibility: artifact.visibility,
@@ -398,7 +407,7 @@ export async function createUpload(
 async function applyMetadata(
   ctx: AppContext,
   artifact: ArtifactRow,
-  request: Pick<UploadRequest, 'title' | 'explicitTitle' | 'routing'>,
+  request: Pick<UploadRequest, 'title' | 'explicitTitle' | 'routing' | 'description' | 'tags'>,
   access: { visibility: Visibility; narrowed: boolean; removed: string[] },
 ): Promise<ArtifactRow> {
   const title = request.explicitTitle && request.title ? normalizeTitle(request.title, artifact.title) : artifact.title;
@@ -408,11 +417,22 @@ async function applyMetadata(
       .where(and(eq(artifactShares.artifactId, artifact.id), inArray(artifactShares.email, access.removed)));
   }
   const routing = request.routing ?? artifact.routing;
-  if (title === artifact.title && routing === artifact.routing && !access.narrowed) return artifact;
+  const description = request.description ?? artifact.description;
+  const tags = request.tags ?? artifact.tags;
+  if (
+    title === artifact.title &&
+    routing === artifact.routing &&
+    description === artifact.description &&
+    tags.join(',') === artifact.tags.join(',') &&
+    !access.narrowed
+  )
+    return artifact;
   const [updated] = await ctx.db
     .update(artifacts)
     .set({
       title,
+      description,
+      tags,
       routing,
       visibility: access.visibility,
       accessEpoch: access.narrowed ? sql`${artifacts.accessEpoch} + 1` : artifact.accessEpoch,
@@ -637,6 +657,8 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
             teamId: request.teamId ?? null,
             kind: request.kind,
             title: defaultTitle(request.kind, request.files, request.title),
+            description: request.description ?? '',
+            tags: request.tags ?? [],
             visibility,
             routing: request.routing ?? 'static',
             latestVersion: 1,
@@ -674,6 +696,8 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
           versionSeq: sql`${artifacts.versionSeq} + 1`,
           storageBytes: sql`${artifacts.storageBytes} + ${addedBytes}`,
           title,
+          description: request.description ?? artifact.description,
+          tags: request.tags ?? artifact.tags,
           routing: request.routing ?? artifact.routing,
           visibility: access.visibility,
           accessEpoch: access.narrowed ? sql`${artifacts.accessEpoch} + 1` : sql`${artifacts.accessEpoch}`,

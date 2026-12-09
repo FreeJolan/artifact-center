@@ -2,6 +2,7 @@ import { CliError, parseArgs } from './args';
 import {
   commentsCommand,
   deploy,
+  edit,
   info,
   links,
   list,
@@ -25,6 +26,8 @@ Commands:
   deploy <path>              Publish a directory with index.html, a single .html page, or any single file.
     --update <link>          Publish a new version of an existing artifact (the link stays the same).
     --title <title>          Set the title (otherwise the page <title> or the file name; kept on updates).
+    --description <text>     A short description, shown in the lists (kept on updates unless given).
+    --tags <tags>            Comma-separated tags (kept on updates unless given; --tags "" removes them).
     --private                Only you can open it (the default for new artifacts).
     --link                   Anyone with the link can open the latest version (new artifacts only).
     --share <emails>         Also let these people open it after signing in (comma-separated).
@@ -39,11 +42,15 @@ Commands:
   whoami                     Show the server, sign-in state and storage use.
   list [--shared] [--all]    My artifacts; --shared: artifacts shared with me; --all: include deleted ones.
   list --team <team>         A team's artifacts.
+    --tag <tag>              Only artifacts with this tag.
+    --search <text>          Only artifacts whose title or description has these words.
   teams                      The teams I am in, with my role in each.
   comments [<link>] [--all]  Open comment threads on an artifact (--all: resolved ones too), or on everything I manage.
   reply <thread id> --text "<answer>" [--agent "<name>"]
                              Answer a comment thread as me, labelled with the agent's name.
   info <link>                Details and version history.
+  edit <link> [--title <title>] [--description <text>] [--tags <tags>]
+                             Change the title, description or tags without publishing.
   remove <link> [--purge]    Delete (can be restored); --purge deletes permanently.
   restore <link>             Restore a deleted artifact.
   links <link> [--revoke <id>]
@@ -98,6 +105,9 @@ export async function run(argv: string[]): Promise<{ output: Record<string, unkn
         break;
       case 'info':
         output = await info(server, args);
+        break;
+      case 'edit':
+        output = await edit(server, args);
         break;
       case 'remove':
         output = await remove(server, args);

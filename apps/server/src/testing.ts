@@ -160,6 +160,8 @@ export interface PublishOptions {
   allowSecrets?: boolean;
   force?: boolean;
   team?: string;
+  description?: string;
+  tags?: string[] | string;
 }
 
 export interface PublishOutcome {
