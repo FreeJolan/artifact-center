@@ -38,6 +38,7 @@ import type { AppContext } from '../context';
 import { type ArtifactRow, artifactLinks, describeAccess, listShares, loadArtifact, loadManaged } from './access';
 import { notify } from './notifications';
 import { lockSpace, quotaError, type Space, spaceLimit, spaceOfArtifact, spaceUsage } from './quotas';
+import { holdBlobs } from './reclaim';
 import { canPublishTo, TEAM_SLUG_RE, teamBySlug, teamMismatch, teamNotFound } from './teams';
 
 const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
@@ -337,6 +338,7 @@ export async function createUpload(
   if (usage + incoming > limit) throw quotaError(limit, space);
 
   const uploadId = newUploadId();
+  const expiresAt = new Date(now.getTime() + UPLOAD_TTL_MS);
   const pending: UploadPending = {};
   const plan: UploadPlanItem[] = [];
   for (const [sha256, size] of missing) {
@@ -357,7 +359,8 @@ export async function createUpload(
     );
   }
 
-  const expiresAt = new Date(now.getTime() + UPLOAD_TTL_MS);
+  // Blobs the client skips stay on the server at least until this upload expires.
+  await holdBlobs(ctx, [...have.keys()], expiresAt);
   const { artifactId: _artifactId, force: _force, team: _team, ...stored } = request;
   await ctx.db.insert(uploads).values({
     id: uploadId,
@@ -593,11 +596,12 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
   const now = ctx.now();
   const uploadedBytes = Object.values(upload.pending).reduce((total, target) => total + target.size, 0);
   const run = ctx.db.transaction(async (tx) => {
-    // Claim the session first: exactly one request completes it, and the result is stored in the same transaction.
+    // Claim the session first: exactly one request completes it, and the result is stored in the same transaction. An
+    // expired session cannot be claimed: the hourly job may already be deleting its objects.
     const claimed = await tx
       .update(uploads)
       .set({ status: 'done' })
-      .where(and(eq(uploads.id, upload.id), eq(uploads.status, 'open')))
+      .where(and(eq(uploads.id, upload.id), eq(uploads.status, 'open'), gt(uploads.expiresAt, ctx.now())))
       .returning({ id: uploads.id });
     if (claimed.length === 0) throw new AlreadyCompleted();
     // One completion per space at a time, so parallel completions cannot both pass the quota check.
@@ -623,6 +627,19 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       scanned: scanned.has(sha256),
     }));
     if (pendingRows.length > 0) await tx.insert(blobs).values(pendingRows).onConflictDoNothing();
+    // Every blob of the version must still exist; the shared lock keeps reclaiming away from them until commit.
+    const needed = [...distinct.keys()];
+    const present = await tx
+      .select({ sha256: blobs.sha256 })
+      .from(blobs)
+      .where(inArray(blobs.sha256, needed))
+      .for('share');
+    if (present.length !== needed.length) {
+      throw new AppError(409, 'CONTENT_GONE', {
+        en: 'Some content was removed from the server while this upload ran. Publish again.',
+        zh: '上传期间服务器上的部分内容已被清理，请重新发布。',
+      });
+    }
 
     let version: number;
     if (!artifact) {
@@ -749,6 +766,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
     if (!(error instanceof AlreadyCompleted)) throw error;
     const [done] = await ctx.db.select().from(uploads).where(eq(uploads.id, upload.id)).limit(1);
     if (done?.result) return done.result as unknown as PublishResult;
+    if (!done || (done.status === 'open' && done.expiresAt < ctx.now())) throw uploadNotFound();
     throw new AppError(409, 'UPLOAD_IN_PROGRESS', {
       en: 'This upload is being completed by another request. Try again in a moment.',
       zh: '这个上传正在被另一个请求完成，请稍后重试。',

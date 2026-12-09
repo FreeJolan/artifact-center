@@ -61,6 +61,7 @@ import {
 import { preview } from '../services/preview';
 import { completeUpload, createUpload, hashToken, putBlob } from '../services/publish';
 import { getInstanceSettings, setInstanceSettings, setOverride, storageOf } from '../services/quotas';
+import { reclaimStorage } from '../services/reclaim';
 import {
   changeRole,
   createTeam,
@@ -938,11 +939,17 @@ export async function runHourlyCleanup(ctx: AppContext) {
   let removedUploads = 0;
   // Work in batches until done or until the time budget (well under the function timeout) is used.
   while (Date.now() - started < 120_000) {
+    // The rows go first: a completion claims only an unexpired open row, so once the row is gone no completion can
+    // register these objects while they are deleted.
     const expired = await ctx.db
-      .select({ id: uploads.id, pending: uploads.pending, status: uploads.status })
-      .from(uploads)
-      .where(lt(uploads.expiresAt, now))
-      .limit(500);
+      .delete(uploads)
+      .where(
+        inArray(
+          uploads.id,
+          ctx.db.select({ id: uploads.id }).from(uploads).where(lt(uploads.expiresAt, now)).limit(500),
+        ),
+      )
+      .returning({ id: uploads.id, pending: uploads.pending, status: uploads.status });
     if (expired.length === 0) break;
     for (const upload of expired) {
       if (upload.status !== 'open') continue;
@@ -958,12 +965,6 @@ export async function runHourlyCleanup(ctx: AppContext) {
         }
       }
     }
-    await ctx.db.delete(uploads).where(
-      inArray(
-        uploads.id,
-        expired.map((upload) => upload.id),
-      ),
-    );
     removedUploads += expired.length;
   }
   const bootstraps = await ctx.db
@@ -985,6 +986,7 @@ export async function runHourlyCleanup(ctx: AppContext) {
   const links = await deleteOldLinks(ctx);
   const digest = await runNotificationDigest(ctx);
   const views = await pruneAccessLog(ctx, started + 150_000);
+  const reclaimed = await reclaimStorage(ctx, started + 260_000);
   return {
     uploads: removedUploads,
     objects,
@@ -993,6 +995,7 @@ export async function runHourlyCleanup(ctx: AppContext) {
     links,
     digest,
     views,
+    reclaimed,
   };
 }
 
