@@ -24,7 +24,7 @@
     "@artifact-center/storage": "workspace:*",
     "@better-auth/api-key": "1.7.30",
     "@better-auth/drizzle-adapter": "1.7.30",
-    "@hono/node-server": "1.19.19",
+    "@hono/node-server": "2.1.6",
     "@vercel/functions": "3.12.1",
     "better-auth": "1.7.30",
     "drizzle-orm": "0.45.4",
