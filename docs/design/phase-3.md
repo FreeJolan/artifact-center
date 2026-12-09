@@ -19,23 +19,23 @@ On an instance running phase 3:
 ## 1. Descriptions and tags
 
 - **Data:** `artifacts.description` (plain text, at most 500 characters, may be empty) and `artifacts.tags` (`text[]`, at most 10 tags). A tag is 1 to 32 characters of letters (any script), digits, `-`, `_` and `.`, stored in lower case. A GIN index on `tags`.
-- **Publishing:** `deploy --description "…" --tag <tag>` (repeatable). On a new artifact they set the fields. On an update they replace them only when given; `--tag ""` clears the tags.
-- **Changing them:** `PATCH /api/v1/artifacts/:id` accepts `description` and `tags` (people who can manage the artifact, any credential: this does not widen access). The CLI has `edit <link> [--title …] [--description …] [--tag …]`.
-- **Listing:** `GET /api/v1/artifacts?tag=<tag>` filters; `q` matches the title and the description. Summaries carry `description` and `tags`.
-- **Web app:** the details panel edits the description and tags. Rows show the tags; clicking one filters the list by it, and the filter shows above the list with a way to clear it.
+- **Publishing:** `deploy --description "…" --tags <tag,tag>`. On a new artifact they set the fields. On an update they replace them only when given; `--tags ""` clears the tags.
+- **Changing them:** `PATCH /api/v1/artifacts/:id` accepts `description` and `tags` (people who can manage the artifact, any credential: this does not widen access). The CLI has `edit <link> [--title …] [--description …] [--tags …]`.
+- **Listing:** `GET /api/v1/artifacts?tag=<tag>` filters; `q` matches every word in the title or the description, or an artifact ID. Summaries carry `description` and `tags`. The CLI has `list --tag <tag> --search <words>`.
+- **Web app:** the details panel edits the description and tags. Rows show the description and the tags. A tag in the details filters the list by it (`?tag=`), and the filter shows above the list with a way to clear it. The search box searches on the server, and a `#tag` word in it filters by that tag.
 - **Skill:** the agent writes a one-sentence description when it publishes something new, and adds tags only when the person asks for them.
 
 ## 2. Access logs
 
 An access log records who opened an artifact, so owners can see whether it is used, and cleanup can tell what is unused.
 
-- **What counts as a view:** a request for a document that a person navigates to or that loads in the viewer page (`Sec-Fetch-Dest` of `document` or `iframe`), or for a single-file artifact, the file itself. Scripts, styles, images and other subresources do not count. Requests from the viewer page's preview API (Markdown, CSV and other previews) count as views of a single file.
-- **Data:** `access_log (id, artifact_id, version, at, user_id null, link_id null, via, visitor)`.
+- **What counts as a view:** opening the artifact in the viewer page (the page tells the server, with the person's session), or opening it directly on its own domain (a top-level navigation, `Sec-Fetch-Dest: document`, recorded by the gateway). Subresources, frames (the viewer page's own frame, and embeds in other sites) and downloads from the viewer page do not count.
+- **Data:** `access_log (id, artifact_id, version, at, user_id null, link_id null, via, viewer_key, bucket)`.
   - `via` is `owner`, `team`, `share`, `link` (a temporary link), or `public` (an artifact open to anyone with the link).
-  - `visitor` identifies anonymous visitors of public artifacts for counting unique visitors within a day: a hash of the client address, the user agent and a salt that changes every day and is never stored. It cannot be linked across days or back to an address. No address or user agent is stored.
-- **Write load:** a person (or anonymous visitor) opening the same artifact again within 30 minutes is not recorded again. The check is in memory per server instance, so a few duplicates across instances are possible and acceptable. Records are written after the response (`ctx.defer`).
+  - `viewer_key` is `user:<id>`, `link:<id>`, or for anonymous visitors of public artifacts `anon:<hash>`: an HMAC of the client address and user agent with a key derived from the server secret and the date. It is the same on every server instance for a day, cannot be linked across days, and no address or user agent is stored.
+- **Write load:** a viewer opening the same artifact again in the same 30-minute window is not recorded again: `bucket` is the window's number, and a unique index on `(artifact_id, viewer_key, bucket)` drops repeats across server instances. A small in-memory cache skips the database for repeats on one instance. Records are written after the response (`ctx.defer`).
 - **Last opened:** `artifacts.last_viewed_at`, updated with a view at most once an hour. Cleanup of unused artifacts uses it. An artifact that was never opened counts from its last publish.
-- **Retention:** `ACCESS_LOG_DAYS` (default 90; administrators can change it in the web app). The hourly job deletes older records in batches.
+- **Retention:** `ACCESS_LOG_DAYS` (default 90). The hourly job deletes older records in batches.
 - **Who sees what:** people who can manage the artifact see, for the last 30 days: views per day, unique viewers, signed-in viewers with their last view, and views through each temporary link. People who only read an artifact see nothing. The docs say that owners can see who opened their artifacts.
 - **Interfaces:** `GET /api/v1/artifacts/:id/views?days=30`; a "Views" section in the details panel; `views <link>` in the CLI.
 
@@ -48,7 +48,7 @@ Phase 1 has one limit for everyone (`USER_STORAGE_LIMIT_MB`), counted over the a
 - **Overrides:** `quota_overrides (owner_kind, owner_id, storage_mb, updated_by, updated_at)`, set by administrators on a person or a team. A limit of 0 means the person or team cannot publish more.
 - **Checks:** publishing checks the destination's usage plus the new bytes against its limit, as phase 1 does for people, with the `STORAGE_ALMOST_FULL` warning above 80%.
 - **Where it shows:** a "Storage" card in settings (used and limit), the same in team settings, and per person and per team in the admin pages, with a field to change the limit.
-- **Instance settings:** `instance_settings (key, value jsonb, updated_by, updated_at)` keeps settings that administrators change in the web app (default limits, trash retention, access log retention, instance cleanup policy). A value set there wins over the environment variable.
+- **Instance settings:** `instance_settings (key, value jsonb, updated_by, updated_at)` keeps settings that administrators change in the web app (default limits, trash retention, instance cleanup policy). A value set there wins over the environment variable.
 
 ## 4. Reclaiming stored bytes
 
@@ -90,6 +90,6 @@ The admin page gets a "Statistics" tab:
 ## 7. Security and privacy notes
 
 - Descriptions and tags are text; the web app renders them as text and never as HTML.
-- The access log stores no addresses or user agents. Anonymous visitors are counted with a hash whose salt changes every day and is not stored.
+- The access log stores no addresses or user agents. Anonymous visitors are counted with a keyed hash whose key changes every day.
 - Policies, quotas and retention can delete data, so only a web session can change them.
 - Reclaiming bytes deletes only blobs no version refers to, after a 24-hour delay, and never a blob held by an open upload.
