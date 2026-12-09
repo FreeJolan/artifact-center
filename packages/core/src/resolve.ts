@@ -97,7 +97,7 @@ const SAFE_BASE = 'http://same-origin.invalid';
  * tabs and newlines and treat backslashes as slashes, so `/\t/evil.example` would otherwise leave the origin.
  */
 export function sameOriginPath(value: string | null | undefined): string {
-  if (!value || !value.startsWith('/') || value.length > 2048) return '/';
+  if (!value?.startsWith('/') || value.length > 2048) return '/';
   if (/[\u0000- \u007f\\]/.test(value)) return '/';
   try {
     const url = new URL(value, SAFE_BASE);

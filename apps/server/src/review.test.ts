@@ -45,7 +45,11 @@ describe('CLI and CI credentials stay CLI and CI credentials', () => {
     const created = await json(
       await h.fetch(`${APP}/api/v1/tokens`, { method: 'POST', headers: asWeb(), body: JSON.stringify({ name: 'ci' }) }),
     );
-    for (const headers of [{ authorization: `Bearer ${token}` }, { 'x-api-key': created.token.key }]) {
+    const credentials: Record<string, string>[] = [
+      { authorization: `Bearer ${token}` },
+      { 'x-api-key': created.token.key },
+    ];
+    for (const headers of credentials) {
       for (const [method, path] of [
         ['POST', '/api/auth/update-user'],
         ['GET', '/api/auth/list-sessions'],
