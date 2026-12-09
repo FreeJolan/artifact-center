@@ -31,6 +31,7 @@ import {
   notFound,
   teamRoleOf,
 } from './access';
+import { openThreadCounts } from './comments';
 import { accessExpandForbidden, insertVersionFiles } from './publish';
 import { teamBySlug, teamNotFound } from './teams';
 
@@ -78,6 +79,15 @@ function summary(
   };
 }
 
+/** Adds each artifact's count of open comment threads. */
+async function withThreadCounts(ctx: AppContext, list: ArtifactSummary[]) {
+  const counts = await openThreadCounts(
+    ctx,
+    list.map((item) => item.id),
+  );
+  return list.map((item) => ({ ...item, openThreads: counts.get(item.id) ?? 0 }));
+}
+
 /** Cursor: the updated_at and id of the last item on the previous page. */
 function parseCursor(cursor: string | undefined): { at: Date; id: string } | null {
   if (!cursor) return null;
@@ -118,7 +128,10 @@ export async function listArtifacts(
     const page = rows.slice(0, PAGE_SIZE);
     const space = { slug: team.slug, name: team.name };
     return {
-      artifacts: page.map((row) => summary(ctx, row.artifact, row.owner, space)),
+      artifacts: await withThreadCounts(
+        ctx,
+        page.map((row) => summary(ctx, row.artifact, row.owner, space)),
+      ),
       nextCursor: rows.length > PAGE_SIZE ? cursorOf(page[page.length - 1]!.artifact) : null,
     };
   }
@@ -138,7 +151,10 @@ export async function listArtifacts(
       .limit(PAGE_SIZE + 1);
     const page = rows.slice(0, PAGE_SIZE);
     return {
-      artifacts: page.map((row) => summary(ctx, row, null)),
+      artifacts: await withThreadCounts(
+        ctx,
+        page.map((row) => summary(ctx, row, null)),
+      ),
       nextCursor: rows.length > PAGE_SIZE ? cursorOf(page[page.length - 1]!) : null,
     };
   }
@@ -164,7 +180,10 @@ export async function listArtifacts(
     .limit(PAGE_SIZE + 1);
   const page = rows.slice(0, PAGE_SIZE);
   return {
-    artifacts: page.map((row) => summary(ctx, row.artifact, row.owner, row.team?.slug ? row.team : null)),
+    artifacts: await withThreadCounts(
+      ctx,
+      page.map((row) => summary(ctx, row.artifact, row.owner, row.team?.slug ? row.team : null)),
+    ),
     nextCursor: rows.length > PAGE_SIZE ? cursorOf(page[page.length - 1]!.artifact) : null,
   };
 }

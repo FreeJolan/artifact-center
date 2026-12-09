@@ -1,5 +1,18 @@
 import { CliError, parseArgs } from './args';
-import { deploy, info, links, list, login, logout, remove, restore, teamsCommand, whoami } from './commands';
+import {
+  commentsCommand,
+  deploy,
+  info,
+  links,
+  list,
+  login,
+  logout,
+  remove,
+  replyCommand,
+  restore,
+  teamsCommand,
+  whoami,
+} from './commands';
 import { resolveServer } from './config';
 import { CLI_VERSION, latestCli } from './http';
 
@@ -27,6 +40,9 @@ Commands:
   list [--shared] [--all]    My artifacts; --shared: artifacts shared with me; --all: include deleted ones.
   list --team <team>         A team's artifacts.
   teams                      The teams I am in, with my role in each.
+  comments [<link>] [--all]  Open comment threads on an artifact (--all: resolved ones too), or on everything I manage.
+  reply <thread id> --text "<answer>" [--agent "<name>"]
+                             Answer a comment thread as me, labelled with the agent's name.
   info <link>                Details and version history.
   remove <link> [--purge]    Delete (can be restored); --purge deletes permanently.
   restore <link>             Restore a deleted artifact.
@@ -94,6 +110,12 @@ export async function run(argv: string[]): Promise<{ output: Record<string, unkn
         break;
       case 'teams':
         output = await teamsCommand(server);
+        break;
+      case 'comments':
+        output = await commentsCommand(server, args);
+        break;
+      case 'reply':
+        output = await replyCommand(server, args);
         break;
       default:
         throw new CliError('INVALID_ARGUMENT', `Unknown command: ${command}. Run --help for the list.`);

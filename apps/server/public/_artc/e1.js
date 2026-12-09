@@ -2,7 +2,9 @@
 // is embedded in the Artifact Center viewer and the viewer completes a handshake from the platform origin. Then it
 // reports the page's path and title, opens links that would leave the frame in a new tab (the viewer's frame may not
 // navigate the top window), and hands files the user downloads to the viewer, because Firefox and Safari refuse
-// downloads from frames of another site. It sends nothing else from the page.
+// downloads from frames of another site. When the viewer turns comments on, it reports the text the user selects and
+// highlights the passages comments point at (the viewer sends quotes, never comment bodies). It sends nothing else
+// from the page.
 (() => {
   const script = document.currentScript;
   const app = script?.dataset.app;
@@ -21,13 +23,81 @@
     if (connected) send({ type: 'location', ...state() });
   };
 
+  // Comments: loaded from this origin only when the viewer turns them on.
+  let anchors = null;
+  let commenting = false;
+  let marked = new Map();
+  const loadAnchors = async () => {
+    if (anchors) return anchors;
+    anchors = await import(new URL('/_artc/anchors.js', location.origin).href);
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(anchors.HIGHLIGHT_CSS);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    } catch {
+      // Without constructable style sheets the highlights are not drawn; comments still work.
+    }
+    return anchors;
+  };
+  const place = () => ({ path: location.pathname + location.search, hash: location.hash });
+  let selectionTimer = 0;
+  const reportSelection = () => {
+    clearTimeout(selectionTimer);
+    selectionTimer = setTimeout(async () => {
+      if (!commenting || !document.body) return;
+      const selection = document.getSelection();
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+        send({ type: 'select', quote: null });
+        return;
+      }
+      const lib = await loadAnchors();
+      const range = selection.getRangeAt(0);
+      const quote = lib.quoteFromRange(lib.textIndex(document.body), range);
+      const box = range.getBoundingClientRect();
+      send({
+        type: 'select',
+        quote,
+        rect: { x: box.left, y: box.top, width: box.width, height: box.height },
+        ...place(),
+      });
+    }, 200);
+  };
+  const showAnchors = async (list) => {
+    const lib = await loadAnchors();
+    const index = lib.textIndex(document.body);
+    marked = new Map();
+    for (const item of Array.isArray(list) ? list.slice(0, 500) : []) {
+      const span = lib.locate(index, item);
+      if (span && typeof item.id === 'string') marked.set(item.id, lib.rangeOf(index, span));
+    }
+    lib.highlight('artc-comment', [...marked.values()]);
+    send({ type: 'anchors-found', found: [...marked.keys()], ...place() });
+  };
+
   window.addEventListener('message', (event) => {
     if (event.origin !== app || event.source !== window.parent) return;
     const data = event.data;
-    if (data?.ns !== 'artc' || data.type !== 'hello') return;
-    connected = true;
-    send({ type: 'ready', ...state() });
+    if (data?.ns !== 'artc') return;
+    if (data.type === 'hello') {
+      connected = true;
+      send({ type: 'ready', ...state() });
+    } else if (connected && data.type === 'comments') {
+      commenting = data.on === true;
+      if (!commenting) {
+        marked = new Map();
+        anchors?.highlight('artc-comment', []);
+        anchors?.highlight('artc-comment-active', []);
+      }
+    } else if (connected && commenting && data.type === 'anchors') {
+      showAnchors(data.anchors).catch(() => {});
+    } else if (connected && commenting && data.type === 'focus') {
+      const range = marked.get(data.id);
+      if (!range) return;
+      anchors?.highlight('artc-comment-active', [range]);
+      (range.startContainer.parentElement ?? document.body).scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
   });
+  document.addEventListener('selectionchange', reportSelection);
 
   window.addEventListener('hashchange', report);
   window.addEventListener('popstate', report);
@@ -90,6 +160,13 @@
   document.addEventListener(
     'click',
     (event) => {
+      if (commenting && marked.size > 0 && anchors) {
+        const id = anchors.hitTest(document, event.clientX, event.clientY, marked);
+        if (id) {
+          anchors.highlight('artc-comment-active', [marked.get(id)]);
+          send({ type: 'anchor-click', id });
+        }
+      }
       if (!connected || event.defaultPrevented || event.button !== 0) return;
       if (isDownload(event.target) && handOver(event.target.closest('a'))) {
         event.preventDefault();

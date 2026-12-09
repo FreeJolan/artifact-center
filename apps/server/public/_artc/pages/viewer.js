@@ -110,6 +110,22 @@ export async function viewerPage(id) {
       : h('span', { class: 'chip chip-quiet' }, `v${shownVersion}`);
 
   const directUrl = version ? artifact.versions.find((v) => v.number === version)?.versionUrl : artifact.url;
+  // Comments need a sign-in; the button shows the number of open threads.
+  const commentCount = h('span', { class: 'count-badge', hidden: true });
+  let comments = null;
+  const commentsButton = state.me?.user
+    ? h(
+        'button',
+        { class: 'button button-small', type: 'button', onclick: () => comments?.toggle() },
+        icon('comment'),
+        h('span', { class: 'hide-narrow' }, t('comments.title')),
+        commentCount,
+      )
+    : null;
+  const onCount = (n) => {
+    commentCount.textContent = String(n);
+    commentCount.hidden = n === 0;
+  };
   const isFile = artifact.kind === 'file';
   const toolbar = h(
     'div',
@@ -152,6 +168,7 @@ export async function viewerPage(id) {
         icon('external'),
         h('span', { class: 'hide-narrow' }, t('viewer.openDirect')),
       ),
+      commentsButton,
       artifact.canManage
         ? routeLink(
             artifact.team ? `/teams/${artifact.team.slug}#${id}` : `/#${id}`,
@@ -163,23 +180,54 @@ export async function viewerPage(id) {
   );
 
   const stage = h('div', { class: 'viewer-stage' });
-  render('viewer', h('div', { class: 'viewer' }, toolbar, stage));
+  const viewerBody = h('div', { class: 'viewer-body' }, stage);
+  render('viewer', h('div', { class: 'viewer' }, toolbar, viewerBody));
+  // The page within the artifact that comments attach to (path with its query, and the hash separately).
+  let livePath = path;
+  const place = () => {
+    if (artifact.kind !== 'site') return { path: `/${file?.path ?? ''}`, hash: null };
+    const at = livePath.indexOf('#');
+    return at === -1 ? { path: livePath, hash: null } : { path: livePath.slice(0, at), hash: livePath.slice(at) };
+  };
+  const startComments = async (options) => {
+    if (!state.me?.user || signal.aborted) return;
+    const { attachComments } = await import('./comments.js');
+    if (signal.aborted) return;
+    comments = attachComments({
+      artifact,
+      version: shownVersion,
+      body: viewerBody,
+      stage,
+      place,
+      onCount,
+      signal,
+      ...options,
+    });
+  };
 
   const kind = artifact.kind === 'site' ? 'site' : (file?.previewKind ?? (file?.maybeText ? 'text' : null));
   if (kind === 'site' || FRAME_KINDS.has(kind)) {
     let settle = 0;
     signal.addEventListener('abort', () => clearTimeout(settle));
-    mountFrame(stage, artifact, version, kind, kind === 'site' ? path : '/', signal, (newPath) => {
-      // Pages may change their address many times a second (scroll spies, maps); browsers throttle history
-      // updates, so follow only the address the page settles on.
-      clearTimeout(settle);
-      settle = setTimeout(() => {
-        const next = samePath(newPath);
-        if (next === path) return;
-        path = next;
-        setQuery({ path });
-      }, PATH_SETTLE_MS);
+    const frame = mountFrame(stage, artifact, version, kind, kind === 'site' ? path : '/', signal, {
+      onNavigate: (newPath) => {
+        livePath = samePath(newPath);
+        // Pages may change their address many times a second (scroll spies, maps); browsers throttle history
+        // updates, so follow only the address the page settles on.
+        clearTimeout(settle);
+        settle = setTimeout(() => {
+          const next = samePath(newPath);
+          if (next === path) return;
+          path = next;
+          setQuery({ path });
+        }, PATH_SETTLE_MS);
+      },
+      onMessage: (data) => comments?.onFrameMessage(data),
     });
+    const origin = contentOrigin(artifact.id, version);
+    await startComments(kind === 'site' ? { frame, origin } : {});
+    // The page may have finished its handshake before comments were ready: ask again, so they start.
+    if (kind === 'site') frame.contentWindow?.postMessage({ ns: 'artc', type: 'hello' }, origin);
   } else if (TEXT_KINDS.has(kind) || kind === 'zip') {
     stage.classList.add('viewer-stage-doc');
     stage.append(h('p', { class: 'muted panel-loading' }, t('loading')));
@@ -190,6 +238,8 @@ export async function viewerPage(id) {
       );
       if (signal.aborted) return;
       fill(stage, await renderPreview(data.kind ?? kind, data, downloadUrl(directUrl)));
+      const previewRoot = stage.querySelector('.markdown, .code-body, .plain-text, .json-tree, .data-table');
+      await startComments(previewRoot ? { previewRoot } : {});
     } catch (error) {
       if (signal.aborted) return;
       fill(stage, downloadCard(artifact, file, directUrl));
@@ -198,6 +248,7 @@ export async function viewerPage(id) {
   } else {
     stage.classList.add('viewer-stage-doc');
     stage.append(downloadCard(artifact, file, directUrl));
+    await startComments({});
   }
 }
 
@@ -271,7 +322,7 @@ function saveDownload(name, blob) {
  * Embeds the artifact from its own origin. Public latest versions load directly; everything else goes through the
  * platform's /embed page, which checks access and hands the content host a one-time token.
  */
-function mountFrame(stage, artifact, version, kind, path, signal, onNavigate) {
+function mountFrame(stage, artifact, version, kind, path, signal, { onNavigate, onMessage }) {
   const origin = contentOrigin(artifact.id, version);
   const isPublic = artifact.visibility === 'link' && version === null;
   const query = new URLSearchParams({ path });
@@ -300,7 +351,10 @@ function mountFrame(stage, artifact, version, kind, path, signal, onNavigate) {
       if (data.type === 'loaded') hello();
       if ((data.type === 'ready' || data.type === 'location') && typeof data.path === 'string') onNavigate(data.path);
       if (data.type === 'download' && data.blob instanceof Blob) saveDownload(data.name, data.blob);
+      // Comments: selections, which anchors the page found, clicks on highlights, and page changes.
+      if (['select', 'anchors-found', 'anchor-click', 'ready', 'location'].includes(data.type)) onMessage(data);
     },
     { signal },
   );
+  return frame;
 }

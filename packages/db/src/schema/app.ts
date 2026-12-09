@@ -128,6 +128,47 @@ export const tempLinks = pgTable(
   (t) => [index('temp_links_artifact_idx').on(t.artifactId, t.createdAt.desc())],
 );
 
+/** Where a comment points: a passage of text, like the W3C TextQuoteSelector. */
+export interface CommentAnchor {
+  exact: string;
+  prefix: string;
+  suffix: string;
+}
+
+/** Comment threads: a top-level comment (no parent) and its replies. Deletes are soft. */
+export const comments = pgTable(
+  'comments',
+  {
+    id: text('id').primaryKey(),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    parentId: text('parent_id'),
+    /** The version the thread was started on. */
+    version: integer('version').notNull(),
+    /** The page within a site, or the file of a single-file artifact. */
+    path: text('path').notNull(),
+    hash: text('hash'),
+    anchor: jsonb('anchor').$type<CommentAnchor>(),
+    body: text('body').notNull(),
+    authorId: text('author_id')
+      .notNull()
+      .references(() => user.id),
+    via: text('via').$type<'web' | 'agent'>().notNull().default('web'),
+    agentName: text('agent_name'),
+    createdAt: createdAt(),
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolvedBy: text('resolved_by').references(() => user.id),
+  },
+  (t) => [
+    index('comments_artifact_idx').on(t.artifactId, t.createdAt),
+    index('comments_parent_idx').on(t.parentId),
+    index('comments_author_idx').on(t.authorId, t.createdAt),
+  ],
+);
+
 export const versions = pgTable(
   'versions',
   {

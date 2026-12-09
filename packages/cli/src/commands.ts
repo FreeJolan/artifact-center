@@ -340,6 +340,41 @@ export async function remove(server: string, args: ParsedArgs): Promise<Json> {
   return authed<Json>(server, auth, 'POST', `/api/v1/artifacts/${id}/purge`, { confirm: id });
 }
 
+/** The agent running this CLI, when it can tell (shown with agent replies as "<agent> for <person>"). */
+export function detectAgent(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (env.CLAUDECODE || env.CLAUDE_CODE_ENTRYPOINT) return 'Claude Code';
+  if (env.CODEX_SANDBOX || env.CODEX_HOME || env.CODEX_MANAGED_BY_NPM || env.CODEX_THREAD_ID) return 'Codex';
+  if (env.GEMINI_CLI) return 'Gemini CLI';
+  if (env.CURSOR_AGENT || env.CURSOR_TRACE_ID) return 'Cursor';
+  return undefined;
+}
+
+/** Comment threads: open ones on one artifact (`--all` includes resolved), or open ones on everything I manage. */
+export async function commentsCommand(server: string, args: ParsedArgs): Promise<Json> {
+  const auth = await requireAuth(server, { startSignIn: false });
+  const ref = args.positional[1];
+  if (!ref) return authed<Json>(server, auth, 'GET', '/api/v1/comments');
+  const id = parseArtifactRef(ref);
+  const status = args.options.all ? 'all' : 'open';
+  const result = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts/${id}/comments?status=${status}`);
+  return { ok: true, artifacts: [{ artifactId: id, threads: result.threads }] };
+}
+
+/** Answers a thread as the signed-in person, labelled with the agent's name. */
+export async function replyCommand(server: string, args: ParsedArgs): Promise<Json> {
+  const thread = args.positional[1];
+  const text = args.options.text;
+  if (!thread || typeof text !== 'string' || !text.trim()) {
+    throw new CliError('INVALID_ARGUMENT', 'Usage: reply <thread id> --text "<answer>" [--agent "<name>"]');
+  }
+  const auth = await requireAuth(server, { startSignIn: false });
+  const agent = typeof args.options.agent === 'string' ? args.options.agent : detectAgent();
+  return authed<Json>(server, auth, 'POST', `/api/v1/comments/${encodeURIComponent(thread)}/replies`, {
+    body: text,
+    agent,
+  });
+}
+
 /** The teams you are in, with your role in each. Teams are created and managed in the web app. */
 export async function teamsCommand(server: string): Promise<Json> {
   const auth = await requireAuth(server, { startSignIn: false });

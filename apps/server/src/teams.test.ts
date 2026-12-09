@@ -213,6 +213,7 @@ describe('teams', () => {
     expect((await call('bob', 'PATCH', `/artifacts/${id}`, { title: 'Mine now' })).status).toBe(404);
     expect((await call('bob', 'POST', `/artifacts/${id}/move`, { team: null })).status).toBe(404);
     expect((await call('bob', 'POST', `/artifacts/${id}/purge`, { confirm: id })).status).toBe(404);
+    expect((await call('bob', 'GET', '/comments')).body.artifacts.map((a: any) => a.artifactId)).not.toContain(id);
     expect(typeof (await openPrivate(h, web.bob!, id))).not.toBe('string');
 
     // An admin hands it back to Bob's personal space: it is his again.
