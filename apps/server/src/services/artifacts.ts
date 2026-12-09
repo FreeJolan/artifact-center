@@ -33,6 +33,7 @@ import {
   notFound,
   teamRoleOf,
 } from './access';
+import { purgeAt } from './cleanup';
 import { openThreadCounts } from './comments';
 import { notify } from './notifications';
 import { accessExpandForbidden, insertVersionFiles } from './publish';
@@ -298,6 +299,8 @@ export async function getArtifactDetail(ctx: AppContext, principal: Principal | 
     ...summary(ctx, artifact, ownerInfo, team ?? null),
     ownerImage: ownerInfo ? (owner?.image ?? null) : null,
     routing: artifact.routing,
+    keep: artifact.keep,
+    purgeAt: manage ? await purgeAt(ctx, artifact.deletedAt) : null,
     isOwner,
     canManage: manage,
     canPurge: principal ? await canManage(ctx, artifact, principal.user, 'purge') : false,
@@ -322,6 +325,12 @@ export async function updateArtifact(ctx: AppContext, principal: Principal, id: 
     const title = normalizeTitle(body.title, '');
     if (!title) throw new AppError(400, 'INVALID_TITLE', { en: 'The title cannot be empty.', zh: '标题不能为空。' });
     patch.title = title;
+  }
+  if (body.keep !== undefined) {
+    if (typeof body.keep !== 'boolean') {
+      throw new AppError(400, 'INVALID_KEEP', { en: 'keep must be true or false.', zh: 'keep 必须是 true 或 false。' });
+    }
+    patch.keep = body.keep;
   }
   if (body.description !== undefined) patch.description = normalizeDescription(body.description ?? '');
   if (body.tags !== undefined) patch.tags = normalizeTags(body.tags ?? []);

@@ -16,6 +16,9 @@ it('shows storage in settings, and lets administrators change limits', async () 
   await owner.goto(`${s.appUrl}/settings`);
   const meter = owner.locator('.storage-meter');
   await expect(meter.locator('.hint').textContent()).resolves.toMatch(/ of 2(\.0)? GiB$/);
+  // A few bytes of 2 GiB: the bar is (almost) empty.
+  const width = await meter.locator('.meter-fill').evaluate((el) => el.getBoundingClientRect().width);
+  expect(width).toBeLessThan(2);
 
   const admin = await s.context('admin@example.com');
   const page = await admin.newPage();

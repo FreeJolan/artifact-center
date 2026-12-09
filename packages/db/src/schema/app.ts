@@ -97,6 +97,8 @@ export const artifacts = pgTable(
     blockedReason: text('blocked_reason'),
     /** The last recorded view, updated at most once an hour. */
     lastViewedAt: timestamp('last_viewed_at', { withTimezone: true }),
+    /** Never moved to the trash by a cleanup policy. */
+    keep: boolean('keep').notNull().default(false),
   },
   (t) => [
     index('artifacts_owner_updated_idx').on(t.ownerId, t.updatedAt.desc()),
@@ -189,7 +191,12 @@ export const comments = pgTable(
   ],
 );
 
-export type NotificationKind = 'share.added' | 'comment.created' | 'comment.replied' | 'team.invited';
+export type NotificationKind =
+  | 'share.added'
+  | 'comment.created'
+  | 'comment.replied'
+  | 'team.invited'
+  | 'cleanup.trashed';
 
 /**
  * What people are told about. `user_id` is set for people with an account (the inbox); `email` alone records an email
@@ -226,6 +233,7 @@ export interface EmailPreferences {
   'comment.created': boolean;
   'comment.replied': boolean;
   'team.invited': boolean;
+  'cleanup.trashed': boolean;
 }
 
 export const notificationSettings = pgTable('notification_settings', {
@@ -401,6 +409,24 @@ export const instanceSettings = pgTable('instance_settings', {
   updatedBy: text('updated_by'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+/**
+ * Cleanup policies (design phase 3, section 5) of a person (their personal artifacts), a team, or the instance
+ * (`owner_id` empty; for people and teams without their own). A null rule is off.
+ */
+export const cleanupPolicies = pgTable(
+  'cleanup_policies',
+  {
+    ownerKind: text('owner_kind').$type<'instance' | 'user' | 'team'>().notNull(),
+    ownerId: text('owner_id').notNull(),
+    keepVersions: integer('keep_versions'),
+    versionDays: integer('version_days'),
+    unusedDays: integer('unused_days'),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ownerKind, t.ownerId] })],
+);
 
 /** A storage limit for one person or one team, set by an administrator. */
 export const quotaOverrides = pgTable(

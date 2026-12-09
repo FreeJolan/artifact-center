@@ -1058,7 +1058,14 @@ async function openDetail(id, panel, { onChange, onClose }) {
       h('div', { class: 'panel-head' }, h('label', { class: 'label', for: 'detail-title' }, t('detail.title')), close),
       h('div', { class: 'field-row' }, titleInput, saveTitle),
       about,
-      deleted ? h('p', { class: 'notice notice-warning' }, t('detail.deletedNotice')) : null,
+      deleted
+        ? h(
+            'p',
+            { class: 'notice notice-warning' },
+            t('detail.deletedNotice'),
+            artifact.purgeAt ? ` ${t('detail.purgeAt', { date: formatDateTime(artifact.purgeAt) })}` : '',
+          )
+        : null,
       artifact.blocked ? h('p', { class: 'notice notice-error' }, t('detail.blockedNotice')) : null,
       deleted ? null : links,
       space,
@@ -1066,6 +1073,22 @@ async function openDetail(id, panel, { onChange, onClose }) {
       manage ? shares : null,
       linksSection,
       viewsSection,
+      manage && !deleted
+        ? h(
+            'label',
+            { class: 'check-row keep-row' },
+            h('input', {
+              type: 'checkbox',
+              checked: artifact.keep,
+              onchange: (event) =>
+                run(
+                  () => api(`/artifacts/${id}`, { method: 'PATCH', body: { keep: event.target.checked } }),
+                  t('saved'),
+                ),
+            }),
+            h('span', {}, h('strong', {}, t('detail.keep')), h('span', { class: 'hint' }, ` ${t('detail.keepHint')}`)),
+          )
+        : null,
       artifact.canSeeHistory ? versions : null,
       manage ? danger : null,
     );

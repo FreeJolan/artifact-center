@@ -14,6 +14,7 @@ import {
   toast,
 } from '../lib.js';
 import { render, signInUrl, state } from '../shell.js';
+import { cleanupForm } from './cleanup.js';
 import { webhookForm } from './webhook.js';
 
 const ROLES = ['admin', 'member', 'viewer'];
@@ -418,6 +419,18 @@ export async function teamSettingsPage(slug) {
             )
           : null,
       ),
+      admin
+        ? h(
+            'section',
+            { class: 'card' },
+            h('h2', { class: 'card-title' }, t('policy.title')),
+            h('p', { class: 'hint' }, t('policy.teamHint')),
+            cleanupForm({
+              load: () => api(`/teams/${slug}/cleanup`),
+              save: (body) => api(`/teams/${slug}/cleanup`, { method: 'PUT', body }),
+            }),
+          )
+        : null,
       admin
         ? h(
             'section',

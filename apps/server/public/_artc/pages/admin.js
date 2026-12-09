@@ -1,6 +1,7 @@
 import { t } from '../i18n.js';
 import { api, dialog, fill, formatBytes, formatTime, h, navigate, routeLink, showError, toast } from '../lib.js';
 import { render, state } from '../shell.js';
+import { cleanupForm } from './cleanup.js';
 
 export async function adminPage() {
   if (state.me?.user?.role !== 'admin') {
@@ -282,6 +283,17 @@ export async function adminPage() {
           h('p', { class: 'hint' }, t('admin.storageDefaultsHint')),
           body,
         ),
+        h(
+          'section',
+          { class: 'card' },
+          h('h2', { class: 'card-title' }, t('admin.cleanup')),
+          h('p', { class: 'hint' }, t('admin.cleanupHint')),
+          cleanupForm({
+            instance: true,
+            load: () => api('/admin/cleanup'),
+            save: (body) => api('/admin/cleanup', { method: 'PUT', body }),
+          }),
+        ),
       ),
     );
     await loadStorageDefaults(body).catch(showError);
@@ -426,12 +438,21 @@ async function loadStorageDefaults(body) {
     });
   const user = field('userStorageMb', 'default-user-storage');
   const team = field('teamStorageMb', 'default-team-storage');
+  const trash = h('input', {
+    class: 'input',
+    id: 'trash-days',
+    type: 'number',
+    min: 1,
+    step: 1,
+    value: data.settings.trashDays ?? '',
+    placeholder: t('admin.trashForever'),
+  });
   const save = async () => {
     const value = (input) => (input.value === '' ? null : Number(input.value));
     try {
       await api('/admin/settings', {
         method: 'PUT',
-        body: { userStorageMb: value(user), teamStorageMb: value(team) },
+        body: { userStorageMb: value(user), teamStorageMb: value(team), trashDays: value(trash) },
       });
       toast(t('saved'));
     } catch (error) {
@@ -444,6 +465,9 @@ async function loadStorageDefaults(body) {
     user,
     h('label', { class: 'label', for: 'default-team-storage' }, t('admin.defaultTeamStorage')),
     team,
+    h('label', { class: 'label', for: 'trash-days' }, t('admin.trashDays')),
+    trash,
+    h('p', { class: 'hint' }, t('admin.trashHint')),
     h(
       'div',
       { class: 'link-actions' },

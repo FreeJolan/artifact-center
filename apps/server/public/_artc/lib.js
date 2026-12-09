@@ -93,6 +93,7 @@ const ICONS = {
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
   comment: 'M4 5h16v11H9l-5 4z',
   bell: 'M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
   menu: 'M4 7h16M4 12h16M4 17h16',
   globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
 };
@@ -198,6 +199,9 @@ export function dialog({ title, body, buttons = [{ label: t('close'), value: nul
 /** Storage used of a limit, as a bar and a line of text. */
 export function storageMeter(storage) {
   const ratio = storage.limit > 0 ? Math.min(1, storage.used / storage.limit) : 1;
+  const bar = h('span', { class: `meter-fill${ratio >= 0.9 ? ' is-full' : ''}` });
+  // Through the DOM: the content security policy refuses style attributes.
+  bar.style.width = `${(ratio * 100).toFixed(1)}%`;
   return h(
     'div',
     { class: 'storage-meter' },
@@ -211,7 +215,7 @@ export function storageMeter(storage) {
         'aria-valuenow': Math.round(ratio * 100),
         'aria-label': t('storage.title'),
       },
-      h('span', { class: `meter-fill${ratio >= 0.9 ? ' is-full' : ''}`, style: `width: ${(ratio * 100).toFixed(1)}%` }),
+      bar,
     ),
     h(
       'p',
