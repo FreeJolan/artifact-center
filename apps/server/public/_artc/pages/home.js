@@ -858,6 +858,111 @@ async function openDetail(id, panel, { onChange, onClose }) {
           );
     if (linksSection) loadLinks();
 
+    // Custom domains (when the instance has them), for people who manage a public artifact.
+    const domainsBody = h('div', { class: 'domains' });
+    const domainsSection =
+      manage && !deleted && state.config.customDomains
+        ? h('div', { class: 'section' }, h('h3', { class: 'section-title' }, t('domains.title')), domainsBody)
+        : null;
+    const drawDomains = (data) => {
+      const input = h('input', { class: 'input', id: 'domain-input', placeholder: 'docs.example.com' });
+      const add = async () => {
+        try {
+          await api(`/artifacts/${id}/domains`, { method: 'POST', body: { domain: input.value } });
+          drawDomains(await api(`/artifacts/${id}/domains`));
+        } catch (error) {
+          showError(error);
+        }
+      };
+      const act = (fn) => async () => {
+        try {
+          await fn();
+          drawDomains(await api(`/artifacts/${id}/domains`));
+        } catch (error) {
+          showError(error);
+        }
+      };
+      const record = (r) =>
+        h(
+          'div',
+          { class: 'dns-record' },
+          h('span', { class: 'chip chip-quiet' }, r.type),
+          h('code', { class: 'mono' }, r.name),
+          h('code', { class: 'mono dns-value' }, r.value),
+          h(
+            'button',
+            { class: 'icon-button', type: 'button', 'aria-label': t('copy'), onclick: () => copyText(r.value) },
+            icon('copy'),
+          ),
+        );
+      fill(
+        domainsBody,
+        data.domains.map((domain) =>
+          h(
+            'div',
+            { class: 'domain' },
+            h(
+              'div',
+              { class: 'domain-head' },
+              domain.status === 'active'
+                ? h('a', { href: domain.url, target: '_blank', rel: 'noopener noreferrer' }, domain.domain)
+                : h('strong', {}, domain.domain),
+              h(
+                'span',
+                { class: `chip ${domain.status === 'active' ? 'chip-link' : 'chip-quiet'}` },
+                t(`domains.status.${domain.status}`),
+              ),
+            ),
+            domain.status === 'active'
+              ? null
+              : [
+                  h('p', { class: 'hint' }, t('domains.records')),
+                  record(domain.records.route),
+                  record(domain.records.verify),
+                  domain.lastError ? h('p', { class: 'hint thread-missing' }, domain.lastError) : null,
+                ],
+            h(
+              'div',
+              { class: 'link-actions' },
+              domain.status === 'active'
+                ? null
+                : h(
+                    'button',
+                    {
+                      class: 'button button-small',
+                      type: 'button',
+                      onclick: act(() => api(`/domains/${domain.domain}/check`, { method: 'POST' })),
+                    },
+                    t('domains.check'),
+                  ),
+              h(
+                'button',
+                {
+                  class: 'button button-small button-danger-quiet',
+                  type: 'button',
+                  onclick: act(() => api(`/domains/${domain.domain}`, { method: 'DELETE' })),
+                },
+                t('domains.remove'),
+              ),
+            ),
+          ),
+        ),
+        artifact.visibility === 'link'
+          ? h(
+              'div',
+              { class: 'field-row' },
+              input,
+              h('button', { class: 'button button-small', type: 'button', onclick: add }, t('domains.add')),
+            )
+          : h('p', { class: 'hint' }, t('domains.needsPublic')),
+      );
+    };
+    if (domainsSection) {
+      api(`/artifacts/${id}/domains`)
+        .then((data) => current() && drawDomains(data))
+        .catch(() => fill(domainsBody, null));
+    }
+
     // Views in the last 30 days, for people who manage the artifact.
     const viewsBody = h('div', { class: 'views' }, h('p', { class: 'muted' }, t('loading')));
     const viewsSection = manage
@@ -1107,6 +1212,7 @@ async function openDetail(id, panel, { onChange, onClose }) {
       manage ? shares : null,
       linksSection,
       viewsSection,
+      domainsSection,
       languagesSection,
       manage && !deleted
         ? h(

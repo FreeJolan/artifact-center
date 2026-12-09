@@ -17,6 +17,7 @@ Your agent runs one command; the link stays the same when it publishes an update
 - **Find and tidy up.** Descriptions, tags and search; access logs that show who opened an artifact; cleanup rules for old versions, unused artifacts and the trash; storage limits per person and per team; statistics for administrators.
 - **Previews.** Sites and pages run in the viewer; Markdown, code, JSON, CSV, text, PDF, images, audio, video and ZIP listings are shown in the browser.
 - **Safe by design.** A separate origin per artifact, one-time tokens for private access, credential scanning on upload, and an allowlist for who can sign in.
+- **Make it yours.** Color themes for the web app, versions of an artifact in other languages at the same link, and custom domains for public artifacts.
 - **Runs anywhere.** Vercel with Postgres and S3-compatible storage, or one Docker container.
 
 ## Get started

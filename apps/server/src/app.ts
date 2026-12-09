@@ -81,6 +81,8 @@ export function createApp(ctx: AppContext) {
     const host = hostOf(c.req.raw);
     if (isHost(host, ctx.config.appHost)) return platform.fetch(c.req.raw, c.env);
     if (parseContentHost(host, ctx.config.filesDomain)) return gateway.fetch(c.req.raw, c.env);
+    // Any other host may be a custom domain of a public artifact (the gateway looks it up).
+    if (ctx.config.customDomains) return gateway.fetch(c.req.raw, c.env);
     return c.text('Unknown host', 404);
   });
   return app;
