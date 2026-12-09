@@ -73,7 +73,7 @@ const TOOLS = [
   {
     name: 'publish',
     description:
-      'Publish an HTML page, a static site or a single file to Artifact Center and get a link, or update an artifact published before (same link, new version). Files are given inline. New artifacts are private unless `visibility` is "link".',
+      'Publish an HTML page, a static site or a single file to Artifact Center and get a link, or update an artifact published before (same link, new version). Files are given inline. New artifacts are private: set `visibility` or `share` only when the user explicitly asks for it.',
     inputSchema: {
       type: 'object',
       properties: {
