@@ -28,24 +28,13 @@ export async function loginPage() {
   const callbackURL = next;
   const errorCallbackURL = `/login?next=${encodeURIComponent(next)}`;
 
+  // GitHub, Google and the generic OpenID Connect provider (`oidc`) all go through Better Auth's social sign-in.
   const startSocial = async (provider) => {
     try {
       const result = await api('/sign-in/social', {
         method: 'POST',
         base: '/api/auth',
         body: { provider, callbackURL, errorCallbackURL },
-      });
-      if (result.url) location.href = result.url;
-    } catch (error) {
-      showError(error);
-    }
-  };
-  const startOidc = async () => {
-    try {
-      const result = await api('/sign-in/oauth2', {
-        method: 'POST',
-        base: '/api/auth',
-        body: { providerId: 'oidc', callbackURL, errorCallbackURL },
       });
       if (result.url) location.href = result.url;
     } catch (error) {
@@ -74,7 +63,7 @@ export async function loginPage() {
     buttons.push(
       h(
         'button',
-        { class: 'button button-provider', type: 'button', onclick: startOidc },
+        { class: 'button button-provider', type: 'button', onclick: () => startSocial('oidc') },
         t('login.oidc', { name: methods.oidc.name }),
       ),
     );
