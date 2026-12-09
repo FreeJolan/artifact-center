@@ -1,4 +1,17 @@
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { CliError } from './args';
+
+// Node tries each address of a host (IPv6, then IPv4) for only 250 ms before moving to the next, and fails after the
+// last one. On high-latency networks every attempt times out and requests fail with "fetch failed", so give each
+// address more time.
+setDefaultAutoSelectFamilyAttemptTimeout(2500);
+
+/** The most specific description of a failed fetch: the cause's code and message when there is one. */
+export function describeFetchError(error: unknown): string {
+  const cause = (error as { cause?: { code?: string; message?: string } }).cause;
+  const message = cause?.message ?? (error as Error)?.message ?? String(error);
+  return cause?.code && !message.includes(cause.code) ? `${message} [${cause.code}]` : message;
+}
 
 declare const __CLI_VERSION__: string;
 export const CLI_VERSION = typeof __CLI_VERSION__ === 'string' ? __CLI_VERSION__ : '0.0.0-dev';
@@ -78,7 +91,7 @@ export async function call<T = Record<string, unknown>>(
         signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
       });
     } catch (error) {
-      const cause = (error as { cause?: { message?: string } }).cause?.message ?? (error as Error).message;
+      const cause = describeFetchError(error);
       lastError = new CliError('NETWORK_ERROR', `Could not reach ${server}: ${cause}`);
       if (attempt < attempts) {
         await sleep(attempt * 1000);
