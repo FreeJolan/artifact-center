@@ -23,7 +23,7 @@ Generate secrets with `openssl rand -base64 48`.
 | `S3_ENDPOINT` | S3 API endpoint. Cloudflare R2: `https://<account id>.r2.cloudflarestorage.com`. Leave empty for AWS S3. |
 | `S3_REGION` | `auto` for R2; your bucket's region for AWS. |
 | `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Bucket and credentials. Give the key read and write access to this bucket only. |
-| `S3_FORCE_PATH_STYLE` | `true` for MinIO and other stores that need path-style URLs. |
+| `S3_FORCE_PATH_STYLE` | `true` for self-hosted stores that serve buckets by path (RustFS, Garage, Ceph and most others). R2 and AWS S3 work either way. |
 | `STORAGE_DIR` | Directory for `STORAGE=local`. |
 
 The bucket must be private. Clients upload directly to it with presigned URLs that carry a signed SHA-256 checksum, and large media files are downloaded from it with short-lived presigned URLs. For the latter, allow `GET` and `HEAD` from `https://*.FILES_DOMAIN` in the bucket's CORS rules so that pages can `fetch` them.

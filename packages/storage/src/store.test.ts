@@ -72,11 +72,13 @@ const s3Env = {
 };
 const hasS3 = Object.values(s3Env).every(Boolean);
 const s3Config = () => ({
-  region: 'auto',
+  region: process.env.S3_TEST_REGION || 'auto',
   endpoint: s3Env.endpoint!,
   bucket: s3Env.bucket!,
   accessKeyId: s3Env.accessKeyId!,
   secretAccessKey: s3Env.secretAccessKey!,
+  // Self-hosted stores (RustFS, Garage, Ceph) usually serve buckets by path, not by host name.
+  forcePathStyle: process.env.S3_TEST_FORCE_PATH_STYLE === 'true',
 });
 
 describe.runIf(hasS3)('S3BlobStore (live bucket)', () => {

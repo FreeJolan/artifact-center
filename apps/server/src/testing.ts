@@ -178,7 +178,9 @@ export async function publish(
   if (!created.ok || !plan.uploadId) return { status: created.status, body: plan };
   const bySha = new Map(Object.values(files).map((content) => [sha256(Buffer.from(content)), Buffer.from(content)]));
   for (const item of plan.plan as any[]) {
-    const put = await h.fetch(item.url, {
+    // Presigned storage URLs are real HTTP; the app's own upload endpoint (local storage) is called in process.
+    const send = item.url.startsWith(h.appUrl) ? h.fetch : fetch;
+    const put = await send(item.url, {
       method: 'PUT',
       headers: { ...item.headers, ...(item.authenticate ? auth : {}) },
       body: bySha.get(item.sha256),
