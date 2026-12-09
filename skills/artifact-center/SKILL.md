@@ -54,6 +54,7 @@ People comment on passages of published pages. When the user asks you to look at
 - `teams`: the teams I am in and my role in each. Teams are created and managed in the web app.
 - `info <link>`: details and version history.
 - `edit <link> --title <title> --description <text> --tags <tags>` (any of them): change them without publishing a new version.
+- `views <link>`: how often it was opened in the last 30 days, and by whom.
 - `links <link>`: temporary links that open the artifact without an account; `links <link> --revoke <id>` ends one. They are made in the web app; send the user there when they want one.
 - `remove <link>`: delete; it can be restored with `restore <link>`. Confirm with the user which artifact before deleting. Add `--purge` only when the user wants it gone permanently; that cannot be undone.
 - `whoami`: the server, sign-in state and storage use. `logout`: sign out on this machine.

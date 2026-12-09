@@ -12,6 +12,7 @@ import {
   replyCommand,
   restore,
   teamsCommand,
+  views,
   whoami,
 } from './commands';
 import { resolveServer } from './config';
@@ -51,6 +52,7 @@ Commands:
   info <link>                Details and version history.
   edit <link> [--title <title>] [--description <text>] [--tags <tags>]
                              Change the title, description or tags without publishing.
+  views <link>               Who opened it in the last 30 days, and how often.
   remove <link> [--purge]    Delete (can be restored); --purge deletes permanently.
   restore <link>             Restore a deleted artifact.
   links <link> [--revoke <id>]
@@ -108,6 +110,9 @@ export async function run(argv: string[]): Promise<{ output: Record<string, unkn
         break;
       case 'edit':
         output = await edit(server, args);
+        break;
+      case 'views':
+        output = await views(server, args);
         break;
       case 'remove':
         output = await remove(server, args);

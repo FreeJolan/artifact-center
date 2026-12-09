@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { AppError, isAppError, isLocale, type Locale, localeFromAcceptLanguage } from '@artifact-center/core';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import type { Context, MiddlewareHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 
@@ -69,4 +70,25 @@ export const notFoundError = () => new AppError(404, 'NOT_FOUND', { en: 'Not fou
 /** The request host. Proxies and Vercel pass the original host in `Host`; tests may omit it. */
 export function hostOf(request: Request): string {
   return request.headers.get('host') ?? new URL(request.url).host;
+}
+
+/**
+ * The client address (shown on the CLI sign-in confirmation page, hashed for anonymous views). On Vercel the platform sets X-Real-IP. Behind a
+ * reverse proxy, the last X-Forwarded-For entry is the one the proxy added; earlier entries come from the client.
+ */
+export function clientIp(headers: Headers, onVercel = Boolean(process.env.VERCEL)): string | null {
+  if (onVercel) return headers.get('x-real-ip');
+  const forwarded = headers.get('x-forwarded-for');
+  return forwarded ? (forwarded.split(',').pop()?.trim() ?? null) : null;
+}
+
+/** The client address: from the proxy headers (see {@link clientIp}), else the connection's own address on Node.js. */
+export function requestIp(c: Context): string | null {
+  const forwarded = clientIp(c.req.raw.headers);
+  if (forwarded) return forwarded;
+  try {
+    return getConnInfo(c).remote.address ?? null;
+  } catch {
+    return null;
+  }
 }
