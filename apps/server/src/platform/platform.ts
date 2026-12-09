@@ -5,6 +5,7 @@ import { escapeHtml } from '../gateway/pages';
 import { type Env, handleError, requestContext } from '../lib/http';
 import { createApi, cronRoutes } from './api';
 import { openArtifact } from './open';
+import { skillRoutes } from './skill';
 
 /** Avatar hosts of the built-in sign-in providers. */
 const AVATAR_HOSTS = ['https://avatars.githubusercontent.com', 'https://lh3.googleusercontent.com'];
@@ -79,6 +80,7 @@ export function createPlatform(ctx: AppContext) {
     return ctx.auth.handler(c.req.raw);
   });
   app.route('/api/v1', createApi(ctx));
+  app.route('/', skillRoutes(ctx, ctx.skillRoot));
   app.route('/api/cron', cronRoutes(ctx));
   app.get('/open/:id', (c) => openArtifact(ctx, c, 'open'));
   app.get('/embed/:id', (c) => openArtifact(ctx, c, 'embed'));

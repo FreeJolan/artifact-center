@@ -1,0 +1,47 @@
+---
+name: artifact-center
+description: Publish a built static site, an HTML page or report, or a single file (PDF, ZIP, Markdown, images, and so on) to Artifact Center and get a link to share, then update it later at the same link. Also lists, inspects, deletes and restores published artifacts. Use when the user asks, in any language, to publish, upload, deploy or share a page, report, site, build output or file on Artifact Center, to get a link for it, or to update something published before. "Artifact Center" is a self-hosted service; it is not GitHub, Vercel or Netlify. Do not publish credentials, keys or other secrets unless the user explicitly asks to.
+---
+
+# Artifact Center
+
+Artifact Center hosts static pages and files and gives each one a link. Published artifacts are private by default: only the publisher, and people they share with, can open them after signing in.
+
+Run the CLI as `node <skill-dir>/scripts/artifact-center.mjs <command>`, replacing `<skill-dir>` with the absolute path of this skill's directory. It needs Node.js 18 or later and nothing else. It prints one JSON object. The user does not see command output: write links and anything they need to act on into your reply.
+
+## Publishing
+
+1. Publish finished output only: a directory with an `index.html` at its top, a single `.html` page, or a single file. Build source projects first, the way the project normally builds. Markdown, code, JSON, CSV, text, PDF, images, audio and video are shown in the browser as they are, so there is no need to convert them to HTML.
+2. Run `deploy <path>`. There is no need to check the sign-in first; see **Signing in** if it fails with `LOGIN_REQUIRED`.
+   - To update something published before, add `--update <link>` with any link to it (the viewer link, the artifact link, or its ID). The link stays the same and a new version is added. Without `--update`, every deploy creates a new artifact.
+   - To name it, add `--title "<name>"`. Otherwise a new artifact takes the page's `<title>` or the file name; updates keep the current title.
+   - Visibility, only when the user asks: `--share alice@example.com,bob@example.com` lets those people open it after signing in; `--link` lets anyone with the link open the latest version without signing in. On an update the CLI can only narrow access (`--private`, or a shorter `--share` list); widening fails with `ACCESS_EXPAND_FORBIDDEN`, and the user does it in the web app.
+3. Give the user `viewUrl` from the output: it opens the artifact in the Artifact Center viewer. Tell them who can open it (`access`). Give `url` instead when they need a direct link, for example to embed the page elsewhere or to download a file.
+   - `unchanged: true` means the content matches the latest version, so no new version was created.
+   - Explain any `warnings`. `SPA_ROUTING` means the site uses history-mode routing, so unknown page paths serve `index.html`; that is usually what the site needs. `STORAGE_ALMOST_FULL` means the user should delete artifacts they no longer need.
+   - If the output has `update`, a newer version of this skill is available; tell the user and give them `update.message`.
+
+When you write pages yourself, root-relative paths (`/assets/app.js`) and history-mode routers work: each artifact is served at the root of its own domain.
+
+## Signing in
+
+When `deploy` fails with `LOGIN_REQUIRED` or `LOGIN_EXPIRED`, a browser sign-in has already started and `error.details.url` is its link. For any other command, run `login` to start one; it returns the link as `url`.
+
+1. Reply to the user with the full link written out (never "the link above"), ask them to open it, check that the device details are theirs, click **Confirm**, and tell you when they are done. End your turn with that reply; do not run `login --complete` in the same turn.
+2. When the user says they confirmed, run `login --complete`, then run the original command again. `LOGIN_PENDING` means the confirmation has not arrived yet: give the link again and wait.
+
+`LOGGED_OUT` means the user signed out on this machine: run `login` only if they want to sign in again. If `ARTIFACT_CENTER_TOKEN` is set (an access token for CI), no sign-in is needed.
+
+## Content rules
+
+- By default, leave credentials (tokens, keys, passwords, `.env` files) out of what you publish. The CLI refuses private key and environment files (`FORBIDDEN_FILE`) and text that looks like a credential (`SECRET_DETECTED`); tell the user which file and why. Only if the user then explicitly asks to publish it anyway, run again with `--allow-secrets`, and tell them who can open it. Never add `--allow-secrets` on your own.
+- If the content includes personal information or internal data, confirm who should be able to open it before using `--link` or `--share`.
+
+## Managing
+
+- `list`: my artifacts (`--shared`: artifacts other people shared with me; `--all`: include deleted ones).
+- `info <link>`: details and version history.
+- `remove <link>`: delete; it can be restored with `restore <link>`. Confirm with the user which artifact before deleting. Add `--purge` only when the user wants it gone permanently; that cannot be undone.
+- `whoami`: the server, sign-in state and storage use. `logout`: sign out on this machine.
+
+On errors the output is `{"ok": false, "error": {"code", "message"}}`: act on the message. `SERVER_UNREACHABLE` means this machine cannot reach the server: tell the user instead of retrying. Do not bypass the CLI to call the API directly.

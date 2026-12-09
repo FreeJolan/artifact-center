@@ -14,4 +14,6 @@ export interface AppContext {
   now: () => Date;
   /** Server version, reported to the CLI so it can suggest upgrades. */
   version: string;
+  /** Directory with the built skill (install.sh, artifact-center/), or null when it was not built. */
+  skillRoot: string | null;
 }

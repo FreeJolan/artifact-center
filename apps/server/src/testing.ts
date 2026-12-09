@@ -24,7 +24,10 @@ export interface Harness {
   close: () => Promise<void>;
 }
 
-export async function createHarness(env: Record<string, string> = {}): Promise<Harness> {
+export async function createHarness(
+  env: Record<string, string> = {},
+  overrides: { skillRoot?: string | null } = {},
+): Promise<Harness> {
   const handle: DatabaseHandle = await createTestDatabase();
   const dir = await mkdtemp(join(tmpdir(), 'artifact-center-test-'));
   const config = loadConfig({
@@ -51,6 +54,7 @@ export async function createHarness(env: Record<string, string> = {}): Promise<H
     },
     now: () => new Date(Date.now() + offset),
     version: '0.1.0',
+    skillRoot: overrides.skillRoot ?? null,
   });
   const app = createApp(ctx);
   return {
