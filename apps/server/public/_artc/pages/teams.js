@@ -1,6 +1,18 @@
 // Team pages: the list of my teams (and creating one), and a team's settings (members, invitations, roles).
 import { t } from '../i18n.js';
-import { ApiError, api, dialog, fill, formatTime, h, navigate, routeLink, showError, toast } from '../lib.js';
+import {
+  ApiError,
+  api,
+  dialog,
+  fill,
+  formatTime,
+  h,
+  navigate,
+  routeLink,
+  showError,
+  storageMeter,
+  toast,
+} from '../lib.js';
 import { render, signInUrl, state } from '../shell.js';
 import { webhookForm } from './webhook.js';
 
@@ -375,6 +387,15 @@ export async function teamSettingsPage(slug) {
       ),
       h('p', { class: 'muted' }, `${team.slug} · ${t(`teams.role.${team.role}`)}`),
       admin ? h('section', { class: 'card' }, h('h2', { class: 'card-title' }, t('teams.name')), rename) : null,
+      team.storage
+        ? h(
+            'section',
+            { class: 'card' },
+            h('h2', { class: 'card-title' }, t('storage.title')),
+            storageMeter(team.storage),
+            h('p', { class: 'hint' }, t('storage.teamHint')),
+          )
+        : null,
       h(
         'section',
         { class: 'card' },

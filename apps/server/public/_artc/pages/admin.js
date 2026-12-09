@@ -1,5 +1,5 @@
 import { t } from '../i18n.js';
-import { api, dialog, fill, formatTime, h, routeLink, showError, toast } from '../lib.js';
+import { api, dialog, fill, formatBytes, formatTime, h, navigate, routeLink, showError, toast } from '../lib.js';
 import { render, state } from '../shell.js';
 
 export async function adminPage() {
@@ -130,7 +130,7 @@ export async function adminPage() {
             h(
               'tr',
               {},
-              [t('admin.user'), t('admin.role'), t('admin.joined'), ''].map((label) =>
+              [t('admin.user'), t('admin.role'), t('admin.storage'), t('admin.joined'), ''].map((label) =>
                 h('th', { scope: 'col' }, label),
               ),
             ),
@@ -160,6 +160,11 @@ export async function adminPage() {
                 { class: user.disabledAt ? 'is-disabled' : '' },
                 h('td', {}, h('div', {}, user.name), h('div', { class: 'muted' }, user.email)),
                 h('td', {}, role),
+                h(
+                  'td',
+                  {},
+                  storageCell(user.storage, (storageMb) => setUser(user.id, { storageMb }), user.name || user.email),
+                ),
                 h('td', { class: 'muted' }, formatTime(user.createdAt)),
                 h(
                   'td',
@@ -223,12 +228,73 @@ export async function adminPage() {
     search.timer = setTimeout(() => loadUsers().catch(showError), 250);
   });
 
+  const tab = new URLSearchParams(location.search).get('tab') ?? 'people';
+  const TABS = ['people', 'teams', 'storage'];
+  const tabs = h(
+    'div',
+    { class: 'tabs', role: 'tablist' },
+    TABS.map((key) =>
+      h(
+        'a',
+        {
+          class: `tab${key === tab ? ' is-active' : ''}`,
+          href: key === 'people' ? '/admin' : `/admin?tab=${key}`,
+          role: 'tab',
+          'aria-selected': String(key === tab),
+          onclick: (event) => {
+            event.preventDefault();
+            navigate(key === 'people' ? '/admin' : `/admin?tab=${key}`);
+          },
+        },
+        t(`admin.tab.${key}`),
+      ),
+    ),
+  );
+
+  if (tab === 'teams') {
+    const body = h('div', { class: 'section-body' }, h('p', { class: 'muted' }, t('loading')));
+    render(
+      'admin',
+      h(
+        'div',
+        { class: 'page-narrow' },
+        h('h1', { class: 'page-title' }, t('nav.admin')),
+        tabs,
+        h('section', { class: 'card' }, h('h2', { class: 'card-title' }, t('admin.teams')), body),
+      ),
+    );
+    await loadTeams(body).catch(showError);
+    return;
+  }
+  if (tab === 'storage') {
+    const body = h('div', { class: 'section-body' }, h('p', { class: 'muted' }, t('loading')));
+    render(
+      'admin',
+      h(
+        'div',
+        { class: 'page-narrow' },
+        h('h1', { class: 'page-title' }, t('nav.admin')),
+        tabs,
+        h(
+          'section',
+          { class: 'card' },
+          h('h2', { class: 'card-title' }, t('admin.storageDefaults')),
+          h('p', { class: 'hint' }, t('admin.storageDefaultsHint')),
+          body,
+        ),
+      ),
+    );
+    await loadStorageDefaults(body).catch(showError);
+    return;
+  }
+
   render(
     'admin',
     h(
       'div',
       { class: 'page-narrow' },
       h('h1', { class: 'page-title' }, t('nav.admin')),
+      tabs,
       h('section', { class: 'card' }, h('h2', { class: 'card-title' }, t('admin.rules')), rules),
       h(
         'section',
@@ -246,6 +312,144 @@ export async function adminPage() {
     ),
   );
   await Promise.all([loadRules(), loadUsers()]).catch(showError);
+}
+
+/** "used of limit", with a button that sets the limit of one person or team in MiB, or goes back to the default. */
+function storageCell(storage, save, name) {
+  const change = async () => {
+    const input = h('input', {
+      class: 'input',
+      id: 'storage-limit',
+      type: 'number',
+      min: 0,
+      step: 1,
+      value: storage.override ?? '',
+      placeholder: String(Math.round(storage.limit / 1048576)),
+    });
+    const result = await dialog({
+      title: t('admin.storageLimitTitle', { name }),
+      body: [
+        h('p', { class: 'hint' }, t('admin.storageLimitHint', { used: formatBytes(storage.used) })),
+        h('label', { class: 'label', for: 'storage-limit' }, t('admin.storageLimitMb')),
+        input,
+      ],
+      buttons: [
+        { label: t('cancel'), value: null },
+        { label: t('admin.storageDefault'), value: () => ({ storageMb: null }) },
+        {
+          label: t('save'),
+          value: () => ({ storageMb: input.value === '' ? null : Number(input.value) }),
+          kind: 'primary',
+        },
+      ],
+    });
+    if (result) await save(result.storageMb);
+  };
+  const ratio = storage.limit > 0 ? storage.used / storage.limit : 1;
+  return h(
+    'div',
+    { class: 'storage-cell' },
+    h(
+      'span',
+      { class: ratio >= 0.9 ? 'storage-full' : '' },
+      t('storage.usedOf', { used: formatBytes(storage.used), limit: formatBytes(storage.limit) }),
+    ),
+    storage.override !== null ? h('span', { class: 'chip' }, t('admin.storageCustom')) : null,
+    h('button', { class: 'button button-plain button-small', type: 'button', onclick: change }, t('admin.change')),
+  );
+}
+
+async function loadTeams(body) {
+  const data = await api('/admin/teams');
+  const save = (slug) => async (storageMb) => {
+    try {
+      await api(`/admin/teams/${slug}`, { method: 'PATCH', body: { storageMb } });
+      toast(t('saved'));
+      await loadTeams(body);
+    } catch (error) {
+      showError(error);
+    }
+  };
+  if (data.teams.length === 0) {
+    fill(body, h('p', { class: 'muted' }, t('admin.noTeams')));
+    return;
+  }
+  fill(
+    body,
+    h(
+      'div',
+      { class: 'table-wrap' },
+      h(
+        'table',
+        { class: 'data-table' },
+        h(
+          'thead',
+          {},
+          h(
+            'tr',
+            {},
+            [t('admin.team'), t('admin.members'), t('admin.artifacts'), t('admin.storage')].map((label) =>
+              h('th', { scope: 'col' }, label),
+            ),
+          ),
+        ),
+        h(
+          'tbody',
+          {},
+          data.teams.map((team) =>
+            h(
+              'tr',
+              {},
+              h('td', {}, h('div', {}, team.name), h('div', { class: 'muted mono' }, team.slug)),
+              h('td', {}, String(team.members)),
+              h('td', {}, String(team.artifacts)),
+              h('td', {}, storageCell(team.storage, save(team.slug), team.name)),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+async function loadStorageDefaults(body) {
+  const data = await api('/admin/settings');
+  const field = (key, id) =>
+    h('input', {
+      class: 'input',
+      id,
+      type: 'number',
+      min: 0,
+      step: 1,
+      value: data.settings[key] ?? '',
+      placeholder: t('admin.fromEnvValue', { value: data.defaults[key] }),
+    });
+  const user = field('userStorageMb', 'default-user-storage');
+  const team = field('teamStorageMb', 'default-team-storage');
+  const save = async () => {
+    const value = (input) => (input.value === '' ? null : Number(input.value));
+    try {
+      await api('/admin/settings', {
+        method: 'PUT',
+        body: { userStorageMb: value(user), teamStorageMb: value(team) },
+      });
+      toast(t('saved'));
+    } catch (error) {
+      showError(error);
+    }
+  };
+  fill(
+    body,
+    h('label', { class: 'label', for: 'default-user-storage' }, t('admin.defaultUserStorage')),
+    user,
+    h('label', { class: 'label', for: 'default-team-storage' }, t('admin.defaultTeamStorage')),
+    team,
+    h(
+      'div',
+      { class: 'link-actions' },
+      h('button', { class: 'button button-small button-primary', type: 'button', onclick: save }, t('save')),
+    ),
+  );
 }
 
 /** Accepts an artifact ID or any link to it. */

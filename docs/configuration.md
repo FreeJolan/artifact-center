@@ -57,7 +57,8 @@ Administrators can add more in the web app. People who are not allowlisted can s
 | `MAX_FILE_MB` | 200 | Largest single file. |
 | `MAX_ARTIFACT_MB` | 200 | Largest artifact in total. |
 | `MAX_FILES` | 2000 | Most files in one artifact. |
-| `USER_STORAGE_LIMIT_MB` | 2048 | Storage per person. |
+| `USER_STORAGE_LIMIT_MB` | 2048 | Storage per person (their personal artifacts), until an administrator sets a default in the web app. |
+| `TEAM_STORAGE_LIMIT_MB` | 10240 | Storage per team (the team's artifacts), until an administrator sets a default in the web app. Administrators can also set a limit for one person or one team. |
 | `CRON_SECRET` | — | Required on Vercel: the hourly cleanup endpoint checks it. |
 | `PORT`, `HOST` | 8787, 0.0.0.0 | Docker and Node.js only. |
 | `MIGRATE_ON_START` | true | Docker and Node.js only: apply database migrations at startup. |

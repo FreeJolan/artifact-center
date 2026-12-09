@@ -1,5 +1,5 @@
 import { languagePreference, setLanguage, t } from '../i18n.js';
-import { api, copyText, dialog, fill, formatDateTime, formatTime, h, showError, toast } from '../lib.js';
+import { api, copyText, dialog, fill, formatDateTime, formatTime, h, showError, storageMeter, toast } from '../lib.js';
 import { render, setTheme, signInUrl, state, storedTheme } from '../shell.js';
 import { webhookForm } from './webhook.js';
 
@@ -219,6 +219,15 @@ export async function settingsPage() {
       { class: 'page-narrow' },
       h('h1', { class: 'page-title' }, t('nav.settings')),
       appearance,
+      state.me.storage
+        ? h(
+            'section',
+            { class: 'card' },
+            h('h2', { class: 'card-title' }, t('storage.title')),
+            storageMeter(state.me.storage),
+            h('p', { class: 'hint' }, t('storage.hint')),
+          )
+        : null,
       h(
         'section',
         { class: 'card' },

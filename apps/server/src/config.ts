@@ -38,6 +38,8 @@ export interface Config {
   cronSecret: string | null;
   limits: ManifestLimits;
   userStorageLimitBytes: number;
+  /** Default storage per team (TEAM_STORAGE_LIMIT_MB) until an administrator sets one. */
+  teamStorageLimitBytes: number;
   /** Seconds a content cookie stays valid. */
   contentCookieTtl: number;
   /** Bytes of small files kept in memory per server instance (0 turns the cache off). */
@@ -199,6 +201,7 @@ export function loadConfig(env: Env = process.env): Config {
   if (!Number.isInteger(limits.maxFiles) || limits.maxFiles <= 0)
     problems.push('MAX_FILES must be a positive integer.');
   const userStorageLimitBytes = megabytes(env, 'USER_STORAGE_LIMIT_MB', 2048 * MiB, problems);
+  const teamStorageLimitBytes = megabytes(env, 'TEAM_STORAGE_LIMIT_MB', 10240 * MiB, problems);
   const blobCacheMb = env.BLOB_CACHE_MB === undefined || env.BLOB_CACHE_MB === '' ? 64 : Number(env.BLOB_CACHE_MB);
   if (!Number.isInteger(blobCacheMb) || blobCacheMb < 0)
     problems.push('BLOB_CACHE_MB must be a whole number of megabytes (0 turns the cache off).');
@@ -229,6 +232,7 @@ export function loadConfig(env: Env = process.env): Config {
     cronSecret: env.CRON_SECRET?.trim() || null,
     limits,
     userStorageLimitBytes,
+    teamStorageLimitBytes,
     contentCookieTtl: 4 * 60 * 60,
     blobCacheBytes: Math.max(0, blobCacheMb) * MiB,
     allowPrivateWebhooks: env.WEBHOOK_ALLOW_PRIVATE_NETWORKS === 'true',

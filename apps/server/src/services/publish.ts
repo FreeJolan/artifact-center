@@ -31,12 +31,13 @@ import {
   versions,
 } from '@artifact-center/db';
 import { blobKey, IntegrityError } from '@artifact-center/storage';
-import { and, count, eq, gt, inArray, isNull, sql, sum } from 'drizzle-orm';
+import { and, count, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import type { Principal } from '../auth/principal';
 import { requirePublisher } from '../auth/principal';
 import type { AppContext } from '../context';
 import { type ArtifactRow, artifactLinks, describeAccess, listShares, loadArtifact, loadManaged } from './access';
 import { notify } from './notifications';
+import { lockSpace, quotaError, type Space, spaceLimit, spaceOfArtifact, spaceUsage } from './quotas';
 import { canPublishTo, TEAM_SLUG_RE, teamBySlug, teamMismatch, teamNotFound } from './teams';
 
 const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
@@ -157,40 +158,6 @@ export function parseUploadRequest(
       body.description === undefined || body.description === null ? null : normalizeDescription(body.description),
     tags: body.tags === undefined || body.tags === null ? null : normalizeTags(body.tags),
   };
-}
-
-type Db = AppContext['db'] | Tx;
-
-/**
- * Storage a user is charged for: what their artifacts store, plus what their open upload sessions may still add
- * (so many unfinished uploads cannot exceed the quota). `exceptUpload` leaves out the session being completed.
- */
-async function userUsage(db: Db, userId: string, now: Date, exceptUpload?: string): Promise<number> {
-  const [row] = await db
-    .select({ total: sum(artifacts.storageBytes) })
-    .from(artifacts)
-    .where(eq(artifacts.ownerId, userId));
-  const open = await db
-    .select({ id: uploads.id, pending: uploads.pending })
-    .from(uploads)
-    .where(and(eq(uploads.userId, userId), eq(uploads.status, 'open'), gt(uploads.expiresAt, now)));
-  const reserved = open
-    .filter((upload) => upload.id !== exceptUpload)
-    .reduce((total, upload) => total + Object.values(upload.pending).reduce((sum, item) => sum + item.size, 0), 0);
-  return Number(row?.total ?? 0) + reserved;
-}
-
-function quotaError(limit: number): AppError {
-  const mib = Math.floor(limit / MiB);
-  return new AppError(
-    413,
-    'QUOTA_EXCEEDED',
-    {
-      en: `Your storage is full (${mib} MiB). Permanently delete artifacts you no longer need, then publish again.`,
-      zh: `你的存储空间已满（${mib} MiB）。请彻底删除不再需要的产物后再发布。`,
-    },
-    { limit },
-  );
 }
 
 /**
@@ -358,9 +325,16 @@ export async function createUpload(
       zh: '未完成的上传太多。请完成它们或等它们过期（24 小时）后再发布。',
     });
   }
-  const usage = await userUsage(ctx.db, principal.user.id, now);
+  // Storage counts in the artifact's space: the team's for team artifacts, the publisher's own otherwise.
+  const space: Space = artifact
+    ? spaceOfArtifact(artifact)
+    : request.teamId
+      ? { kind: 'team', id: request.teamId }
+      : { kind: 'user', id: principal.user.id };
+  const usage = await spaceUsage(ctx.db, space, now);
   const incoming = missing.reduce((total, [, size]) => total + size, 0);
-  if (usage + incoming > ctx.config.userStorageLimitBytes) throw quotaError(ctx.config.userStorageLimitBytes);
+  const limit = await spaceLimit(ctx, space);
+  if (usage + incoming > limit) throw quotaError(limit, space);
 
   const uploadId = newUploadId();
   const pending: UploadPending = {};
@@ -389,6 +363,7 @@ export async function createUpload(
     id: uploadId,
     userId: principal.user.id,
     artifactId: artifact?.id ?? null,
+    teamId: space.kind === 'team' ? space.id : null,
     baseVersion: request.force ? null : (artifact?.latestVersion ?? null),
     request: stored,
     pending,
@@ -608,7 +583,12 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
     known = new Set(rows.map((row) => row.sha256));
   }
   const addedBytes = [...distinct].filter(([sha]) => !known.has(sha)).reduce((total, [, size]) => total + size, 0);
-  const limit = ctx.config.userStorageLimitBytes;
+  const space: Space = artifact
+    ? spaceOfArtifact(artifact)
+    : request.teamId
+      ? { kind: 'team', id: request.teamId }
+      : { kind: 'user', id: principal.user.id };
+  const limit = await spaceLimit(ctx, space);
   const warnings: PublishWarning[] = [];
   const now = ctx.now();
   const uploadedBytes = Object.values(upload.pending).reduce((total, target) => total + target.size, 0);
@@ -620,14 +600,14 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       .where(and(eq(uploads.id, upload.id), eq(uploads.status, 'open')))
       .returning({ id: uploads.id });
     if (claimed.length === 0) throw new AlreadyCompleted();
-    // One completion per user at a time, so parallel completions cannot both pass the quota check.
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${principal.user.id}))`);
-    const usage = await userUsage(tx, principal.user.id, now, upload.id);
-    if (usage + addedBytes > limit) throw quotaError(limit);
+    // One completion per space at a time, so parallel completions cannot both pass the quota check.
+    await lockSpace(tx, space);
+    const usage = await spaceUsage(tx, space, now, upload.id);
+    if (usage + addedBytes > limit) throw quotaError(limit, space);
     if (usage + addedBytes >= limit * 0.8) {
       warnings.push({
         code: 'STORAGE_ALMOST_FULL',
-        message: `Storage is ${Math.round(((usage + addedBytes) / limit) * 100)}% full. Permanently delete artifacts you no longer need.`,
+        message: `${space.kind === 'team' ? "The team's storage" : 'Storage'} is ${Math.round(((usage + addedBytes) / limit) * 100)}% full. Permanently delete artifacts you no longer need.`,
       });
     }
     if (scanned.size > 0) {

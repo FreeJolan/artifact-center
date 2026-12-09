@@ -1870,3 +1870,33 @@ a.chip-tag:hover {
   gap: 6px;
   align-items: center;
 }
+
+/* Storage */
+.storage-meter {
+  display: grid;
+  gap: 6px;
+}
+.meter {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+.meter-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+}
+.meter-fill.is-full {
+  background: var(--danger);
+}
+.storage-full {
+  color: var(--danger);
+}
+.storage-cell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
