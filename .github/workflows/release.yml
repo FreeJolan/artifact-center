@@ -83,3 +83,12 @@ jobs:
         run: npx --yes vercel@68.7.0 deploy --prebuilt --prod --token "$VERCEL_TOKEN"
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      - name: Check the deployment
+        env:
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fsS https://app.artifact-center.space/healthz | grep -q "\"version\":\"${TAG#v}\""; then exit 0; fi
+            sleep 3
+          done
+          echo "production does not report ${TAG#v}" >&2; exit 1
