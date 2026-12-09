@@ -2,6 +2,7 @@ import { languagePreference, setLanguage, t } from '../i18n.js';
 import { api, copyText, dialog, fill, formatDateTime, formatTime, h, showError, storageMeter, toast } from '../lib.js';
 import { render, setTheme, signInUrl, state, storedTheme } from '../shell.js';
 import { cleanupForm } from './cleanup.js';
+import { themePicker } from './theme.js';
 import { webhookForm } from './webhook.js';
 
 function choice(name, current, options, onChange) {
@@ -27,6 +28,20 @@ export async function settingsPage() {
   const tokens = h('div', { class: 'section-body' });
   const sessions = h('div', { class: 'section-body' });
 
+  // The color theme: the person's own, or the instance default.
+  const colors = h('div', {}, h('p', { class: 'muted' }, t('loading')));
+  api('/settings/theme')
+    .then((data) =>
+      fill(
+        colors,
+        themePicker({
+          value: data.theme,
+          allowDefault: true,
+          save: (theme) => api('/settings/theme', { method: 'PUT', body: { theme } }),
+        }),
+      ),
+    )
+    .catch(() => fill(colors, null));
   const appearance = h(
     'section',
     { class: 'card' },
@@ -64,6 +79,7 @@ export async function settingsPage() {
         },
       ),
     ),
+    h('div', { class: 'setting' }, h('span', { class: 'label' }, t('theme.color')), colors),
   );
 
   const createToken = async () => {

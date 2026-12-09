@@ -1,6 +1,6 @@
 // Storage limits per person and per team (design phase 3, section 3), and the instance settings administrators change
 // in the web app.
-import { AppError, MiB } from '@artifact-center/core';
+import { AppError, MiB, parseTheme, type Theme } from '@artifact-center/core';
 import { artifacts, instanceSettings, quotaOverrides, uploads } from '@artifact-center/db';
 import { and, eq, gt, isNull, sql, sum } from 'drizzle-orm';
 import type { AppContext } from '../context';
@@ -18,9 +18,11 @@ export interface InstanceSettings {
   teamStorageMb: number | null;
   /** Days deleted artifacts stay in the trash before they are purged (null: kept until purged by hand). */
   trashDays: number | null;
+  /** The web app's color theme for everyone who has not chosen one (null: the built-in one). */
+  theme: Theme | null;
 }
 
-const EMPTY: InstanceSettings = { userStorageMb: null, teamStorageMb: null, trashDays: null };
+const EMPTY: InstanceSettings = { userStorageMb: null, teamStorageMb: null, trashDays: null, theme: null };
 const SETTINGS_TTL_MS = 30_000;
 const cache = new WeakMap<AppContext, { at: number; value: InstanceSettings }>();
 
@@ -48,12 +50,25 @@ function invalid(field: string, max: number): AppError {
 
 /** Changes instance settings; `null` goes back to the default. */
 export async function setInstanceSettings(ctx: AppContext, userId: string, body: Record<string, unknown>) {
-  const limits: Record<keyof InstanceSettings, number> = {
+  if (body.theme !== undefined) {
+    const theme = parseTheme(body.theme);
+    if (theme === null) await ctx.db.delete(instanceSettings).where(eq(instanceSettings.key, 'theme'));
+    else {
+      await ctx.db
+        .insert(instanceSettings)
+        .values({ key: 'theme', value: theme, updatedBy: userId, updatedAt: ctx.now() })
+        .onConflictDoUpdate({
+          target: instanceSettings.key,
+          set: { value: theme, updatedBy: userId, updatedAt: ctx.now() },
+        });
+    }
+  }
+  const limits: Record<'userStorageMb' | 'teamStorageMb' | 'trashDays', number> = {
     userStorageMb: 10_000_000,
     teamStorageMb: 10_000_000,
     trashDays: 3650,
   };
-  for (const [key, max] of Object.entries(limits) as [keyof InstanceSettings, number][]) {
+  for (const [key, max] of Object.entries(limits) as ['userStorageMb' | 'teamStorageMb' | 'trashDays', number][]) {
     if (body[key] === undefined) continue;
     const value = body[key];
     if (value === null) {
