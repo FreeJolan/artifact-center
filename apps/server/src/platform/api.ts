@@ -77,6 +77,7 @@ import {
   revokeInvite,
   teamBySlug,
 } from '../services/teams';
+import { setOwnTheme, themeSettings } from '../services/theme';
 import { pruneAccessLog, viewedInViewer, viewsOf } from '../services/views';
 
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
@@ -492,6 +493,18 @@ export function createApi(ctx: AppContext) {
   api.post('/teams/:slug/webhook/test', async (c) => {
     const { principal, teamId } = await teamAdmin(c);
     return c.json(await testWebhook(ctx, principal, 'team', teamId));
+  });
+
+  // ---------- Theme ----------
+  api.get('/settings/theme', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await themeSettings(ctx, principal.user.id));
+  });
+
+  api.put('/settings/theme', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json(await setOwnTheme(ctx, principal.user.id, (await readJson(c)).theme));
   });
 
   // ---------- Cleanup policies (they delete data: web sessions only) ----------

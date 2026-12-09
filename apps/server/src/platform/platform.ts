@@ -1,8 +1,10 @@
 import { AppError } from '@artifact-center/core';
 import { Hono } from 'hono';
+import { getPrincipal } from '../auth/principal';
 import type { AppContext } from '../context';
 import { escapeHtml } from '../gateway/pages';
 import { type Env, handleError, requestContext } from '../lib/http';
+import { themeStylesheet } from '../services/theme';
 import { createApi, cronRoutes } from './api';
 import { openArtifact } from './open';
 import { skillRoutes } from './skill';
@@ -55,6 +57,7 @@ function webShell(ctx: AppContext, locale: string): string {
 <title>Artifact Center</title>
 <link rel="icon" href="/_artc/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/_artc/app.css">
+<link rel="stylesheet" href="/theme.css" id="theme-css">
 <script type="module" src="/_artc/app.js"></script>
 </head>
 <body data-version="${escapeHtml(ctx.version)}">
@@ -94,6 +97,14 @@ export function createPlatform(ctx: AppContext) {
   app.route('/api/v1', createApi(ctx));
   app.route('/', skillRoutes(ctx, ctx.skillRoot));
   app.route('/api/cron', cronRoutes(ctx));
+  app.get('/theme.css', async (c) => {
+    const principal = await getPrincipal(ctx, c.req.raw.headers).catch(() => null);
+    return themeStylesheet(
+      ctx,
+      principal?.via === 'web' ? principal.user.id : null,
+      c.req.header('if-none-match') ?? null,
+    );
+  });
   app.get('/open/:id', (c) => openArtifact(ctx, c, 'open'));
   app.get('/embed/:id', (c) => openArtifact(ctx, c, 'embed'));
   for (const path of WEB_PATHS) {

@@ -9,3 +9,4 @@ export * from './mime';
 export * from './range';
 export * from './resolve';
 export * from './secrets';
+export * from './theme';

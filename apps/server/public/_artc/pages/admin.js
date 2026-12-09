@@ -230,7 +230,7 @@ export async function adminPage() {
   });
 
   const tab = new URLSearchParams(location.search).get('tab') ?? 'people';
-  const TABS = ['people', 'teams', 'storage', 'stats'];
+  const TABS = ['people', 'teams', 'storage', 'appearance', 'stats'];
   const tabs = h(
     'div',
     { class: 'tabs', role: 'tablist' },
@@ -252,6 +252,40 @@ export async function adminPage() {
     ),
   );
 
+  if (tab === 'appearance') {
+    const body = h('div', { class: 'section-body' }, h('p', { class: 'muted' }, t('loading')));
+    render(
+      'admin',
+      h(
+        'div',
+        { class: 'page-narrow' },
+        h('h1', { class: 'page-title' }, t('nav.admin')),
+        tabs,
+        h(
+          'section',
+          { class: 'card' },
+          h('h2', { class: 'card-title' }, t('admin.defaultTheme')),
+          h('p', { class: 'hint' }, t('admin.defaultThemeHint')),
+          body,
+        ),
+      ),
+    );
+    const { themePicker } = await import('./theme.js');
+    try {
+      const data = await api('/admin/settings');
+      fill(
+        body,
+        themePicker({
+          value: data.settings.theme ?? { preset: 'teal' },
+          allowDefault: false,
+          save: (theme) => api('/admin/settings', { method: 'PUT', body: { theme } }),
+        }),
+      );
+    } catch (error) {
+      showError(error);
+    }
+    return;
+  }
   if (tab === 'stats') {
     const body = h('div', { class: 'stats' }, h('p', { class: 'muted' }, t('loading')));
     render('admin', h('div', { class: 'page-narrow' }, h('h1', { class: 'page-title' }, t('nav.admin')), tabs, body));

@@ -428,6 +428,15 @@ export const cleanupPolicies = pgTable(
   (t) => [primaryKey({ columns: [t.ownerKind, t.ownerId] })],
 );
 
+/** A person's own settings for the web app: their color theme (null: the instance default). */
+export const userPreferences = pgTable('user_preferences', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  theme: jsonb('theme').$type<{ preset: string } | { accent: string } | null>(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 /** A storage limit for one person or one team, set by an administrator. */
 export const quotaOverrides = pgTable(
   'quota_overrides',
