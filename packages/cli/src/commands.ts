@@ -184,6 +184,7 @@ export async function deploy(server: string, args: ParsedArgs, log: Log): Promis
     team: typeof options.team === 'string' ? options.team : undefined,
     description: typeof options.description === 'string' ? options.description : undefined,
     tags: typeof options.tags === 'string' ? options.tags : undefined,
+    lang: typeof options.lang === 'string' ? options.lang : undefined,
   };
   const plan = await authed<Json>(server, auth, 'POST', '/api/v1/uploads', request);
   let result: Json;

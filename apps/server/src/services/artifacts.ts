@@ -10,6 +10,7 @@ import {
   type RoutingMode,
 } from '@artifact-center/core';
 import {
+  artifactLanguages,
   artifactShares,
   artifacts,
   teams,
@@ -251,6 +252,7 @@ export async function getArtifactDetail(ctx: AppContext, principal: Principal | 
           createdAt: versions.createdAt,
           restoredFrom: versions.restoredFrom,
           secretsAllowed: versions.secretsAllowed,
+          lang: versions.lang,
         })
         .from(versions)
         .where(eq(versions.artifactId, artifact.id))
@@ -271,7 +273,10 @@ export async function getArtifactDetail(ctx: AppContext, principal: Principal | 
           .where(
             history.length > 0
               ? eq(versionFiles.artifactId, artifact.id)
-              : and(eq(versionFiles.artifactId, artifact.id), eq(versionFiles.version, artifact.latestVersion)),
+              : and(
+                  eq(versionFiles.artifactId, artifact.id),
+                  sql`(${versionFiles.version} = ${artifact.latestVersion} OR ${versionFiles.version} IN (SELECT latest_version FROM artifact_languages WHERE artifact_id = ${artifact.id}))`,
+                ),
           )
       : [];
   const fileOf = (version: number) => {
@@ -295,8 +300,23 @@ export async function getArtifactDetail(ctx: AppContext, principal: Principal | 
         ? { id: owner.id, name: owner.name, email: '' }
         : null
     : null;
+  const languageRows = await ctx.db
+    .select()
+    .from(artifactLanguages)
+    .where(eq(artifactLanguages.artifactId, artifact.id))
+    .orderBy(artifactLanguages.lang);
   return {
     ...summary(ctx, artifact, ownerInfo, team ?? null),
+    /** The main line's language, when the publisher named it. */
+    lang: artifact.lang,
+    /** Other languages: each line's latest version, its title, and its links. */
+    languages: languageRows.map((row) => ({
+      lang: row.lang,
+      latestVersion: row.latestVersion,
+      title: row.title,
+      ...artifactLinks(ctx, artifact.id, row.latestVersion, row.lang),
+      file: artifact.kind === 'file' ? fileOf(row.latestVersion) : null,
+    })),
     ownerImage: ownerInfo ? (owner?.image ?? null) : null,
     routing: artifact.routing,
     keep: artifact.keep,
@@ -435,7 +455,17 @@ export async function rollback(ctx: AppContext, principal: Principal, id: string
     : [];
   if (!source)
     throw new AppError(404, 'VERSION_NOT_FOUND', { en: 'That version does not exist.', zh: '这个版本不存在。' });
-  if (source.number === artifact.latestVersion) return getArtifactDetail(ctx, principal, id);
+  // The copy goes to the line of the version it copies (the main line, or a language).
+  const line = source.lang;
+  const [lineRow] = line
+    ? await ctx.db
+        .select()
+        .from(artifactLanguages)
+        .where(and(eq(artifactLanguages.artifactId, artifact.id), eq(artifactLanguages.lang, line)))
+    : [];
+  if (source.number === (line ? lineRow?.latestVersion : artifact.latestVersion)) {
+    return getArtifactDetail(ctx, principal, id);
+  }
   const files = await ctx.db
     .select({ path: versionFiles.path, size: versionFiles.size, sha256: versionFiles.sha256 })
     .from(versionFiles)
@@ -443,15 +473,25 @@ export async function rollback(ctx: AppContext, principal: Principal, id: string
   await ctx.db.transaction(async (tx) => {
     const [updated] = await tx
       .update(artifacts)
-      .set({
-        latestVersion: sql`${artifacts.versionSeq} + 1`,
-        versionSeq: sql`${artifacts.versionSeq} + 1`,
-        routing: source.routing,
-        updatedAt: ctx.now(),
-      })
+      .set(
+        line
+          ? { versionSeq: sql`${artifacts.versionSeq} + 1`, updatedAt: ctx.now() }
+          : {
+              latestVersion: sql`${artifacts.versionSeq} + 1`,
+              versionSeq: sql`${artifacts.versionSeq} + 1`,
+              routing: source.routing,
+              updatedAt: ctx.now(),
+            },
+      )
       .where(eq(artifacts.id, artifact.id))
       .returning();
-    const number = updated!.latestVersion;
+    const number = updated!.versionSeq;
+    if (line) {
+      await tx
+        .update(artifactLanguages)
+        .set({ latestVersion: number, updatedAt: ctx.now() })
+        .where(and(eq(artifactLanguages.artifactId, artifact.id), eq(artifactLanguages.lang, line)));
+    }
     await tx.insert(versions).values({
       artifactId: artifact.id,
       number,
@@ -463,6 +503,7 @@ export async function rollback(ctx: AppContext, principal: Principal, id: string
       createdAt: ctx.now(),
       secretsAllowed: source.secretsAllowed,
       restoredFrom: source.number,
+      lang: line,
     });
     await insertVersionFiles(tx, artifact.id, number, files);
   });

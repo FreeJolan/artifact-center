@@ -24,10 +24,10 @@ Five things that phase 1 set aside: themes, language versions of one artifact, a
 An artifact can hold its content in several languages. Each language has its own line of versions; access, comments, views and storage stay those of the one artifact.
 
 - **Data:** `versions.lang` (null for the artifact's main language) and `artifact_languages (artifact_id, lang, latest_version, title)`. Languages are BCP 47 tags from a short list (`en`, `zh`, `zh-Hant`, `ja`, `ko`, `fr`, `de`, `es`, `pt`, `ru`, `it`), stored in lower case.
-- **Publishing:** `deploy <path> --update <link> --lang zh` adds a version to the `zh` line (the first one creates it). Without `--lang`, a publish goes to the main line as before. `--title` on a language line sets that language's title. Rollback works per line. Unchanged content is detected per line.
+- **Publishing:** `deploy <path> --update <link> --lang zh` adds a version to the `zh` line (the first one creates it). Without `--lang`, a publish goes to the main line as before. On a new artifact, `--lang` names the main line's language (`artifacts.lang`); the viewer picks a reader's language automatically only when the main language is known. `--title` on a language line sets that language's title. Rollback works per line. Unchanged content is detected per line.
 - **Hosts:** `<id>-<lang>.FILES_DOMAIN` is the latest version of that language (`zh-hant` in the host for `zh-Hant`), next to `<id>` (main) and `<id>-v<n>` (one version, whatever its language). Language hosts follow the artifact's visibility like the main host: public for `link` artifacts, private otherwise.
 - **Viewer page:** `/v/<id>?lang=zh` shows a language; without it, the viewer's language when the artifact has it, else the main one. A language switch sits in the toolbar when there is more than one. The details panel lists the languages with their latest versions.
-- **Comments:** threads record their language; the panel shows the threads of the language on screen first.
+- **Comments:** threads are anchored to text, so a thread follows its passage in the language it was written on; on another language the panel says the passage is not on this page.
 - **Cleanup:** the latest version of every language is always kept; `keepVersions` counts within each language.
 - **API and CLI:** `info` lists `languages`; `GET /api/v1/artifacts/:id` returns them with their URLs.
 

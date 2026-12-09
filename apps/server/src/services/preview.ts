@@ -6,6 +6,7 @@ import type { AppContext } from '../context';
 import { decodeText } from '../lib/text';
 import { listZip } from '../lib/zip';
 import { canRead, loadArtifact, notFound } from './access';
+import { languageLine } from './publish';
 
 /** The text preview shows at most this much of a file. */
 export const TEXT_PREVIEW_BYTES = 2 * MiB;
@@ -27,7 +28,7 @@ export async function preview(
   ctx: AppContext,
   principal: Principal | null,
   id: string,
-  options: { version: number | null; mode: string },
+  options: { version: number | null; mode: string; lang?: string | null },
 ) {
   const artifact = await loadArtifact(ctx, id);
   if (!artifact) throw notFound();
@@ -39,7 +40,13 @@ export async function preview(
       zh: '只有单文件产物有预览。',
     });
   }
-  const version = options.version ?? artifact.latestVersion;
+  // A language line's latest is read like the main line's latest (public for `link` artifacts).
+  let version = options.version ?? artifact.latestVersion;
+  if (options.version === null && options.lang && options.lang !== artifact.lang) {
+    const line = await languageLine(ctx, artifact.id, options.lang);
+    if (!line) throw notFound();
+    version = line.latestVersion;
+  }
   const [file] = await ctx.db
     .select({ path: versionFiles.path, size: blobs.size, storageKey: blobs.storageKey })
     .from(versionFiles)

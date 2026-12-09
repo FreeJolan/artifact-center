@@ -85,6 +85,13 @@
       "when": 1796835003686,
       "tag": "0011_themes",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796835301412,
+      "tag": "0012_languages",
+      "breakpoints": true
     }
   ]
 }

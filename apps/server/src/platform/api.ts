@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { AppError, isArtifactId, MiB } from '@artifact-center/core';
+import { AppError, isArtifactId, MiB, normalizeLang } from '@artifact-center/core';
 import {
   apikey,
   artifacts,
@@ -311,7 +311,13 @@ export function createApi(ctx: AppContext) {
     const principal = await getPrincipal(ctx, c.req.raw.headers);
     const v = c.req.query('v');
     const version = v && /^[1-9][0-9]{0,8}$/.test(v) ? Number(v) : null;
-    return c.json(await preview(ctx, principal, c.req.param('id'), { version, mode: c.req.query('mode') ?? 'text' }));
+    return c.json(
+      await preview(ctx, principal, c.req.param('id'), {
+        version,
+        mode: c.req.query('mode') ?? 'text',
+        lang: normalizeLang(c.req.query('lang')),
+      }),
+    );
   });
 
   api.patch('/artifacts/:id', async (c) => {

@@ -81,7 +81,7 @@ function removableVersions(ctx: AppContext, owner: PolicyOwner, policy: CleanupP
   const rules = [];
   if (policy.keepVersions !== null) {
     rules.push(
-      sql`(SELECT count(*) FROM ${versions} newer WHERE newer.artifact_id = ${versions.artifactId} AND newer.number > ${versions.number}) >= ${policy.keepVersions}`,
+      sql`(SELECT count(*) FROM ${versions} newer WHERE newer.artifact_id = ${versions.artifactId} AND newer.lang IS NOT DISTINCT FROM ${versions.lang} AND newer.number > ${versions.number}) >= ${policy.keepVersions}`,
     );
   }
   if (policy.versionDays !== null) {
@@ -99,6 +99,10 @@ function removableVersions(ctx: AppContext, owner: PolicyOwner, policy: CleanupP
         // An administrator's takedown freezes the artifact, its history included.
         sql`${artifacts.blockedAt} IS NULL`,
         sql`${versions.number} <> ${artifacts.latestVersion}`,
+        // Nor the latest version of a language line.
+        sql`NOT EXISTS (
+          SELECT 1 FROM artifact_languages al
+          WHERE al.artifact_id = ${versions.artifactId} AND al.latest_version = ${versions.number})`,
         // A temporary link pinned to the version keeps it until the link ends.
         sql`NOT EXISTS (
           SELECT 1 FROM ${tempLinks} l

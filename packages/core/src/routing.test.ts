@@ -7,14 +7,31 @@ const ID = 'k3x9abcd1234';
 
 describe('parseContentHost', () => {
   it('parses latest-version and versioned hosts', () => {
-    expect(parseContentHost(`${ID}.${D}`, D)).toEqual({ artifactId: ID, version: null });
-    expect(parseContentHost(`${ID}-v12.${D}`, D)).toEqual({ artifactId: ID, version: 12 });
-    expect(parseContentHost(`${ID.toUpperCase()}.${D.toUpperCase()}.`, D)).toEqual({ artifactId: ID, version: null });
+    expect(parseContentHost(`${ID}.${D}`, D)).toEqual({ artifactId: ID, version: null, lang: null });
+    expect(parseContentHost(`${ID}-v12.${D}`, D)).toEqual({ artifactId: ID, version: 12, lang: null });
+    expect(parseContentHost(`${ID.toUpperCase()}.${D.toUpperCase()}.`, D)).toEqual({
+      artifactId: ID,
+      version: null,
+      lang: null,
+    });
     expect(parseContentHost(D, D)).toBe('apex');
   });
 
+  it('parses language hosts for the supported languages only', () => {
+    expect(parseContentHost(`${ID}-zh.${D}`, D)).toEqual({ artifactId: ID, version: null, lang: 'zh' });
+    expect(parseContentHost(`${ID}-ZH-Hant.${D}`, D)).toEqual({ artifactId: ID, version: null, lang: 'zh-hant' });
+    expect(parseContentHost(`${ID}-xx.${D}`, D)).toBeNull();
+    expect(parseContentHost(`${ID}-en-us.${D}`, D)).toBeNull();
+    const origin = contentOrigin('https', D, ID, null, 'ja');
+    expect(origin).toBe(`https://${ID}-ja.${D}`);
+  });
+
   it('supports a port in local development', () => {
-    expect(parseContentHost(`${ID}.localhost:8787`, 'localhost:8787')).toEqual({ artifactId: ID, version: null });
+    expect(parseContentHost(`${ID}.localhost:8787`, 'localhost:8787')).toEqual({
+      artifactId: ID,
+      version: null,
+      lang: null,
+    });
     expect(parseContentHost(`${ID}.localhost:9999`, 'localhost:8787')).toBeNull();
   });
 
@@ -40,7 +57,7 @@ describe('parseContentHost', () => {
   it('builds origins that parse back', () => {
     const origin = contentOrigin('https', D, ID, 3);
     expect(origin).toBe(`https://${ID}-v3.${D}`);
-    expect(parseContentHost(new URL(origin).host, D)).toEqual({ artifactId: ID, version: 3 });
+    expect(parseContentHost(new URL(origin).host, D)).toEqual({ artifactId: ID, version: 3, lang: null });
     expect(isHost('APP.example.com', 'app.example.com')).toBe(true);
     expect(isHost(undefined, 'app.example.com')).toBe(false);
   });
