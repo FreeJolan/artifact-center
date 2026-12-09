@@ -135,7 +135,7 @@ export function parseUploadRequest(
     explicitTitle: body.explicitTitle === true,
     visibility: (body.visibility as Visibility | undefined) ?? null,
     shares: parseShares(body.shares),
-    routing: (body.routing as RoutingMode | undefined) ?? 'static',
+    routing: (body.routing as RoutingMode | undefined) ?? null,
     allowSecrets,
     artifactId,
     force: body.force === true,
@@ -386,11 +386,13 @@ async function applyMetadata(
       .delete(artifactShares)
       .where(and(eq(artifactShares.artifactId, artifact.id), inArray(artifactShares.email, access.removed)));
   }
-  if (title === artifact.title && !access.narrowed) return artifact;
+  const routing = request.routing ?? artifact.routing;
+  if (title === artifact.title && routing === artifact.routing && !access.narrowed) return artifact;
   const [updated] = await ctx.db
     .update(artifacts)
     .set({
       title,
+      routing,
       visibility: access.visibility,
       accessEpoch: access.narrowed ? sql`${artifacts.accessEpoch} + 1` : artifact.accessEpoch,
       updatedAt: ctx.now(),
@@ -610,7 +612,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
             kind: request.kind,
             title: defaultTitle(request.kind, request.files, request.title),
             visibility,
-            routing: request.routing,
+            routing: request.routing ?? 'static',
             latestVersion: 1,
             versionSeq: 1,
             storageBytes: addedBytes,
@@ -646,7 +648,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
           versionSeq: sql`${artifacts.versionSeq} + 1`,
           storageBytes: sql`${artifacts.storageBytes} + ${addedBytes}`,
           title,
-          routing: request.routing,
+          routing: request.routing ?? artifact.routing,
           visibility: access.visibility,
           accessEpoch: access.narrowed ? sql`${artifacts.accessEpoch} + 1` : sql`${artifacts.accessEpoch}`,
           updatedAt: now,
@@ -678,7 +680,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       contentHash: computeContentHash(request.kind, request.files),
       fileCount: request.files.length,
       totalBytes: request.files.reduce((total, file) => total + file.size, 0),
-      routing: request.routing,
+      routing: artifact.routing,
       createdBy: principal.user.id,
       createdAt: now,
       secretsAllowed: request.allowSecrets,

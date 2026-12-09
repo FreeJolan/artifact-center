@@ -1,0 +1,340 @@
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import { ARTIFACT_ID_PATTERN } from '@artifact-center/core';
+import { CliError, type ParsedArgs, splitEmails } from './args';
+import { collect } from './collect';
+import { loadProfile, type Profile, tokenFromEnv, updateProfile } from './config';
+import { type Auth, authHeaders, CLI_VERSION, call, USER_AGENT } from './http';
+
+// biome-ignore lint/suspicious/noExplicitAny: server responses are untyped JSON that the CLI passes through.
+type Json = Record<string, any>;
+type Log = (message: string) => void;
+
+const ID_RE = new RegExp(`^${ARTIFACT_ID_PATTERN}$`);
+const LABEL_RE = new RegExp(`^(${ARTIFACT_ID_PATTERN})(?:-v[1-9][0-9]*)?$`);
+
+/** What the agent should do with a browser sign-in link. */
+const CONFIRM_STEPS =
+  'Write the link out in full in your reply (the user cannot see command output), ask the user to open it, check the ' +
+  'device details and click Confirm, then end your turn. When they say it is done, run `login --complete`.';
+
+/** Accepts a viewer link, an artifact link, a version link, a web app link, or a bare artifact ID. */
+export function parseArtifactRef(value: string): string {
+  const text = value.trim();
+  if (ID_RE.test(text)) return text;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new CliError('INVALID_ARTIFACT', `Not an artifact link or ID: ${value}`);
+  }
+  const label = url.hostname.split('.')[0] ?? '';
+  const fromHost = LABEL_RE.exec(label)?.[1];
+  if (fromHost) return fromHost;
+  const fromPath = /^\/(?:v|open|embed)\/([^/?#]+)/.exec(url.pathname)?.[1];
+  if (fromPath && ID_RE.test(fromPath)) return fromPath;
+  const fromHash = url.hash.slice(1);
+  if (ID_RE.test(fromHash)) return fromHash;
+  throw new CliError('INVALID_ARTIFACT', `Not an artifact link or ID: ${value}`);
+}
+
+async function startLogin(server: string): Promise<NonNullable<Profile['pending']>> {
+  const started = await call<Json>(server, null, 'POST', '/api/v1/cli/login', {
+    json: { hostname: os.hostname(), clientVersion: CLI_VERSION },
+  });
+  const pending = {
+    deviceCode: String(started.deviceCode),
+    userCode: String(started.userCode),
+    url: String(started.url),
+    interval: Number(started.interval) || 5,
+    expiresAt: new Date(Date.now() + Number(started.expiresIn) * 1000).toISOString(),
+  };
+  await updateProfile(server, (profile) => ({ ...profile, pending, loggedOut: false }));
+  return pending;
+}
+
+/** The credentials for API calls. Without them, `deploy` starts a browser sign-in and stops with its link. */
+async function requireAuth(server: string, options: { startSignIn: boolean }): Promise<Auth> {
+  const token = tokenFromEnv();
+  if (token) return { kind: 'api-key', token };
+  const profile = await loadProfile(server);
+  if (profile.token) return { kind: 'bearer', token: profile.token };
+  if (profile.loggedOut) {
+    throw new CliError('LOGGED_OUT', 'You signed out on this machine. Run `login` to sign in again.');
+  }
+  if (!options.startSignIn) throw new CliError('LOGIN_REQUIRED', 'Not signed in. Run `login` first.');
+  const pending = await startLogin(server);
+  throw new CliError(
+    'LOGIN_REQUIRED',
+    `Sign-in needed. A browser sign-in has started: ${pending.url}. ${CONFIRM_STEPS}`,
+    {
+      url: pending.url,
+      userCode: pending.userCode,
+      expiresAt: pending.expiresAt,
+    },
+  );
+}
+
+/** Runs an authenticated call; when the stored session is no longer valid, forgets it and reports LOGIN_EXPIRED. */
+async function authed<T = Json>(server: string, auth: Auth, method: string, route: string, json?: unknown): Promise<T> {
+  try {
+    return await call<T>(server, auth, method, route, json === undefined ? {} : { json });
+  } catch (error) {
+    if (error instanceof CliError && error.code === 'LOGIN_REQUIRED' && auth?.kind === 'bearer') {
+      await updateProfile(server, ({ token: _token, user: _user, ...rest }) => rest);
+      throw new CliError(
+        'LOGIN_EXPIRED',
+        'The sign-in on this machine has expired or was revoked. Run the command again to start a new sign-in.',
+      );
+    }
+    if (error instanceof CliError && error.code === 'LOGIN_REQUIRED' && auth?.kind === 'api-key') {
+      throw new CliError('TOKEN_INVALID', 'ARTIFACT_CENTER_TOKEN was rejected: it is invalid, expired or revoked.');
+    }
+    throw error;
+  }
+}
+
+async function putBlob(item: Json, data: Uint8Array, auth: Auth): Promise<void> {
+  const headers: Record<string, string> = { ...(item.headers as Record<string, string>) };
+  if (item.authenticate) Object.assign(headers, authHeaders(auth), { 'user-agent': USER_AGENT });
+  let last = '';
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const response = await fetch(String(item.url), {
+        method: 'PUT',
+        headers,
+        body: data as RequestInit['body'],
+        signal: AbortSignal.timeout(10 * 60_000),
+      });
+      if (response.ok) {
+        await response.arrayBuffer().catch(() => {});
+        return;
+      }
+      const text = await response.text();
+      let code = /<Code>([^<]+)<\/Code>/.exec(text)?.[1];
+      if (!code) {
+        try {
+          code = (JSON.parse(text) as Json).error?.code;
+        } catch {
+          // not JSON
+        }
+      }
+      code ??= `HTTP_${response.status}`;
+      last = `${response.status} ${code}`;
+      if (response.status < 500 && response.status !== 429) {
+        throw new CliError('UPLOAD_FAILED', `Uploading a file was rejected (${last}).`);
+      }
+    } catch (error) {
+      if (error instanceof CliError) throw error;
+      last = (error as Error).message;
+    }
+    await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+  }
+  throw new CliError('UPLOAD_FAILED', `Uploading a file failed after 3 attempts (${last}).`);
+}
+
+async function runPool<T>(items: T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next++]!;
+      await worker(item);
+    }
+  });
+  await Promise.all(runners);
+}
+
+export async function deploy(server: string, args: ParsedArgs, log: Log): Promise<Json> {
+  const input = args.positional[1];
+  if (!input) throw new CliError('INVALID_ARGUMENT', 'Usage: deploy <directory or file> [--update <link>]');
+  const { options } = args;
+  if (options.link && options.private)
+    throw new CliError('INVALID_ARGUMENT', 'Use either --link or --private, not both.');
+  if (options.spa && options.static) throw new CliError('INVALID_ARGUMENT', 'Use either --spa or --static, not both.');
+  const artifactId = typeof options.update === 'string' ? parseArtifactRef(options.update) : null;
+  const shares = typeof options.share === 'string' ? splitEmails(options.share) : undefined;
+
+  log(`Reading ${input}…`);
+  const collected = await collect(input, { allowSecrets: options['allow-secrets'] === true });
+  const auth = await requireAuth(server, { startSignIn: true });
+
+  const warnings: Json[] = [];
+  let routing: 'static' | 'spa' | undefined;
+  if (options.spa) routing = 'spa';
+  else if (options.static) routing = 'static';
+  else if (collected.historyRouter) {
+    routing = 'spa';
+    warnings.push({
+      code: 'SPA_ROUTING',
+      message: `${collected.historyRouter.file} uses a history-mode router (${collected.historyRouter.marker}), so unknown page paths serve index.html. Pass --static to turn this off.`,
+    });
+  }
+  const title = typeof options.title === 'string' ? options.title : (collected.pageTitle ?? undefined);
+  const request = {
+    kind: collected.kind,
+    files: collected.files.map(({ path, size, sha256 }) => ({ path, size, sha256 })),
+    artifactId: artifactId ?? undefined,
+    title,
+    explicitTitle: typeof options.title === 'string',
+    visibility: options.link ? 'link' : options.private ? 'private' : undefined,
+    shares,
+    routing,
+    allowSecrets: options['allow-secrets'] === true,
+    force: options.force === true,
+  };
+  const plan = await authed<Json>(server, auth, 'POST', '/api/v1/uploads', request);
+  let result: Json;
+  if (!plan.uploadId) {
+    result = plan;
+  } else {
+    const items = plan.plan as Json[];
+    const bySha = new Map(collected.files.map((file) => [file.sha256, file]));
+    const total = items.reduce((sum, item) => sum + Number(item.size), 0);
+    if (items.length > 0) log(`Uploading ${items.length} file(s), ${(total / 1024 / 1024).toFixed(1)} MiB…`);
+    await runPool(items, 3, async (item) => {
+      const file = bySha.get(String(item.sha256));
+      if (!file) throw new CliError('UPLOAD_FAILED', 'The server asked for a file this upload does not contain.');
+      await putBlob(item, await fs.readFile(file.absolute), auth);
+    });
+    result = await authed<Json>(server, auth, 'POST', `/api/v1/uploads/${plan.uploadId}/complete`);
+  }
+  return { ...result, warnings: [...(result.warnings ?? []), ...warnings] };
+}
+
+export async function login(server: string, args: ParsedArgs, log: Log): Promise<Json> {
+  if (tokenFromEnv()) {
+    return { ok: true, status: 'token', message: 'ARTIFACT_CENTER_TOKEN is set, so no sign-in is needed.' };
+  }
+  if (!args.options.complete) {
+    const pending = await startLogin(server);
+    return {
+      ok: true,
+      status: 'pending',
+      url: pending.url,
+      userCode: pending.userCode,
+      expiresAt: pending.expiresAt,
+      next: CONFIRM_STEPS,
+    };
+  }
+  const profile = await loadProfile(server);
+  const pending = profile.pending;
+  if (!pending) {
+    if (profile.token) return { ok: true, status: 'signed-in', user: profile.user ?? null };
+    throw new CliError('LOGIN_NOT_STARTED', 'No sign-in is in progress on this machine. Run `login` first.');
+  }
+  const requested = args.options.wait === undefined ? 100 : Number(args.options.wait);
+  if (!Number.isFinite(requested) || requested < 0)
+    throw new CliError('INVALID_ARGUMENT', '--wait takes a number of seconds.');
+  const waitSeconds = Math.min(requested, 600);
+  const deadline = Date.now() + waitSeconds * 1000;
+  let interval = pending.interval;
+  // The server refuses polls closer together than the interval (slow_down), also across separate runs of this command.
+  const since = pending.lastPolledAt ? Date.now() - Date.parse(pending.lastPolledAt) : Number.POSITIVE_INFINITY;
+  if (since < interval * 1000) await new Promise((resolve) => setTimeout(resolve, interval * 1000 - since + 200));
+  for (;;) {
+    await updateProfile(server, (profile) =>
+      profile.pending
+        ? { ...profile, pending: { ...profile.pending, lastPolledAt: new Date().toISOString() } }
+        : profile,
+    );
+    let response: Json;
+    try {
+      response = await call<Json>(server, null, 'POST', '/api/v1/cli/login/poll', {
+        json: { deviceCode: pending.deviceCode },
+      });
+    } catch (error) {
+      if (error instanceof CliError && ['LOGIN_EXPIRED', 'LOGIN_DENIED', 'SIGN_IN_NOT_ALLOWED'].includes(error.code)) {
+        await updateProfile(server, ({ pending: _pending, ...rest }) => rest);
+      }
+      throw error;
+    }
+    if (response.status === 'approved' && typeof response.token === 'string') {
+      const user = response.user
+        ? { email: response.user.email, name: response.user.name, role: response.user.role }
+        : undefined;
+      await updateProfile(server, ({ pending: _pending, ...rest }) => ({
+        ...rest,
+        token: response.token,
+        user,
+        loggedOut: false,
+      }));
+      return { ok: true, status: 'signed-in', user: user ?? null, server };
+    }
+    if (response.slowDown) interval += 5;
+    if (Date.now() + interval * 1000 > deadline) break;
+    log('Waiting for the confirmation in the browser…');
+    await new Promise((resolve) => setTimeout(resolve, interval * 1000));
+  }
+  throw new CliError('LOGIN_PENDING', `The sign-in has not been confirmed yet: ${pending.url}. ${CONFIRM_STEPS}`, {
+    url: pending.url,
+    userCode: pending.userCode,
+    expiresAt: pending.expiresAt,
+  });
+}
+
+export async function logout(server: string): Promise<Json> {
+  const profile = await loadProfile(server);
+  if (profile.token) {
+    await call(server, { kind: 'bearer', token: profile.token }, 'POST', '/api/v1/cli/logout').catch(() => {});
+  }
+  await updateProfile(server, () => ({ loggedOut: true }));
+  return { ok: true, status: 'signed-out' };
+}
+
+export async function whoami(server: string): Promise<Json> {
+  const token = tokenFromEnv();
+  const profile = await loadProfile(server);
+  const auth: Auth = token
+    ? { kind: 'api-key', token }
+    : profile.token
+      ? { kind: 'bearer', token: profile.token }
+      : null;
+  if (!auth)
+    return { ok: true, server, signedIn: false, loggedOut: Boolean(profile.loggedOut), cliVersion: CLI_VERSION };
+  const me = await authed<Json>(server, auth, 'GET', '/api/v1/me');
+  return {
+    ok: true,
+    server,
+    signedIn: Boolean(me.user),
+    via: me.via,
+    user: me.user,
+    canPublish: me.canPublish,
+    storage: me.storage,
+    serverVersion: me.version,
+    cliVersion: CLI_VERSION,
+  };
+}
+
+export async function list(server: string, args: ParsedArgs): Promise<Json> {
+  const auth = await requireAuth(server, { startSignIn: false });
+  const query = args.options.shared ? 'scope=shared' : args.options.all ? 'deleted=1' : 'scope=mine';
+  const mine = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts?${query}`);
+  if (args.options.all && !args.options.shared) {
+    const live = await authed<Json>(server, auth, 'GET', '/api/v1/artifacts?scope=mine');
+    return { ok: true, artifacts: [...live.artifacts, ...mine.artifacts], nextCursor: live.nextCursor };
+  }
+  return { ok: true, artifacts: mine.artifacts, nextCursor: mine.nextCursor };
+}
+
+export async function info(server: string, args: ParsedArgs): Promise<Json> {
+  const ref = args.positional[1];
+  if (!ref) throw new CliError('INVALID_ARGUMENT', 'Usage: info <link>');
+  const auth = await requireAuth(server, { startSignIn: false });
+  return authed<Json>(server, auth, 'GET', `/api/v1/artifacts/${parseArtifactRef(ref)}`);
+}
+
+export async function remove(server: string, args: ParsedArgs): Promise<Json> {
+  const ref = args.positional[1];
+  if (!ref) throw new CliError('INVALID_ARGUMENT', 'Usage: remove <link> [--purge]');
+  const id = parseArtifactRef(ref);
+  const auth = await requireAuth(server, { startSignIn: false });
+  if (!args.options.purge) return authed<Json>(server, auth, 'DELETE', `/api/v1/artifacts/${id}`);
+  return authed<Json>(server, auth, 'POST', `/api/v1/artifacts/${id}/purge`, { confirm: id });
+}
+
+export async function restore(server: string, args: ParsedArgs): Promise<Json> {
+  const ref = args.positional[1];
+  if (!ref) throw new CliError('INVALID_ARGUMENT', 'Usage: restore <link>');
+  const auth = await requireAuth(server, { startSignIn: false });
+  return authed<Json>(server, auth, 'POST', `/api/v1/artifacts/${parseArtifactRef(ref)}/restore`);
+}

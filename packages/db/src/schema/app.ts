@@ -101,7 +101,8 @@ export interface UploadRequest {
   explicitTitle: boolean;
   visibility: Visibility | null;
   shares: string[] | null;
-  routing: RoutingMode;
+  /** Null: keep the artifact's current mode (new artifacts default to static). */
+  routing: RoutingMode | null;
   allowSecrets: boolean;
 }
 

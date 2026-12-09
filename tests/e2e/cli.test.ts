@@ -1,0 +1,158 @@
+// End-to-end: the bundled CLI, run as a separate process, against the real server listening on a local port.
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { type ServerType, serve } from '@hono/node-server';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { approveDevice, createHarness, type Harness, signIn } from '../../apps/server/src/testing';
+
+const run = promisify(execFile);
+let h: Harness;
+let server: ServerType;
+let work: string;
+let cli: string;
+let base: string;
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const probe = createServer();
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      probe.close(() => resolve(typeof address === 'object' && address ? address.port : 0));
+    });
+  });
+}
+
+async function ac(args: string[], env: Record<string, string> = {}): Promise<any> {
+  try {
+    const { stdout } = await run('node', [cli, ...args], {
+      cwd: work,
+      env: { ...process.env, ARTIFACT_CENTER_SERVER: base, ARTIFACT_CENTER_HOME: join(work, 'home'), ...env },
+    });
+    return JSON.parse(stdout);
+  } catch (error) {
+    const stdout = (error as { stdout?: string }).stdout;
+    if (stdout) return JSON.parse(stdout);
+    throw error;
+  }
+}
+
+beforeAll(async () => {
+  const port = await freePort();
+  base = `http://localhost:${port}`;
+  h = await createHarness({ APP_URL: base, FILES_DOMAIN: `localhost:${port}` });
+  server = serve({ fetch: h.app.fetch, port, hostname: '127.0.0.1' });
+  work = await mkdtemp(join(tmpdir(), 'artifact-center-cli-'));
+  cli = join(work, 'artifact-center.mjs');
+  execFileSync('node', [join(__dirname, '../../packages/cli/build.mjs'), cli], {
+    env: { ...process.env, ARTIFACT_CENTER_VERSION: '0.1.0' },
+  });
+  await mkdir(join(work, 'site/assets'), { recursive: true });
+  await writeFile(join(work, 'site/index.html'), '<!doctype html><title>Weekly report</title><p>Hello</p>');
+  await writeFile(join(work, 'site/assets/app.js'), 'console.log("hi")');
+  await writeFile(join(work, 'notes.md'), '# Notes\n');
+}, 60_000);
+
+afterAll(async () => {
+  server?.close();
+  await h?.close();
+  if (work) await rm(work, { recursive: true, force: true });
+});
+
+describe('CLI', () => {
+  let link: string;
+
+  it('starts a browser sign-in when publishing for the first time, then publishes after confirmation', async () => {
+    const first = await ac(['deploy', 'site']);
+    expect(first.ok).toBe(false);
+    expect(first.error.code).toBe('LOGIN_REQUIRED');
+    expect(first.error.details.url).toMatch(new RegExp(`^${base}/device\\?user_code=`));
+    expect(first.error.message).toContain(first.error.details.url);
+
+    const pending = await ac(['login', '--complete', '--wait', '0']);
+    expect(pending.error.code).toBe('LOGIN_PENDING');
+
+    const web = await signIn(h, 'dev@team.example');
+    await approveDevice(h, web, first.error.details.userCode);
+    const done = await ac(['login', '--complete']);
+    expect(done).toMatchObject({ ok: true, status: 'signed-in', user: { email: 'dev@team.example' } });
+
+    const published = await ac(['deploy', 'site']);
+    expect(published).toMatchObject({
+      ok: true,
+      version: 1,
+      title: 'Weekly report',
+      visibility: 'private',
+      unchanged: false,
+    });
+    link = published.viewUrl;
+  }, 60_000);
+
+  it('updates the same link, keeps the title and reports unchanged content', async () => {
+    const same = await ac(['deploy', 'site', '--update', link]);
+    expect(same).toMatchObject({ ok: true, unchanged: true, version: 1 });
+    await writeFile(join(work, 'site/index.html'), '<!doctype html><title>Renamed</title><p>Hello again</p>');
+    const next = await ac(['deploy', 'site', '--update', link]);
+    expect(next).toMatchObject({ ok: true, version: 2, title: 'Weekly report', uploaded: { files: 1 } });
+  });
+
+  it('detects history routers and publishes single files', async () => {
+    await mkdir(join(work, 'spa'), { recursive: true });
+    await writeFile(join(work, 'spa/index.html'), '<title>App</title>');
+    await writeFile(join(work, 'spa/main.js'), 'const router = createRouter({ history: createWebHistory() })');
+    const spa = await ac(['deploy', 'spa']);
+    expect(spa.routing).toBe('spa');
+    expect(spa.warnings.map((w: any) => w.code)).toContain('SPA_ROUTING');
+    const file = await ac(['deploy', 'notes.md', '--title', 'Meeting notes']);
+    expect(file).toMatchObject({ ok: true, kind: 'file', title: 'Meeting notes' });
+  });
+
+  it('refuses credentials unless explicitly allowed', async () => {
+    await mkdir(join(work, 'leaky'), { recursive: true });
+    await writeFile(join(work, 'leaky/index.html'), 'token: AKIAABCDEFGHIJKLMNOP');
+    const blocked = await ac(['deploy', 'leaky']);
+    expect(blocked.error).toMatchObject({ code: 'SECRET_DETECTED', details: { path: 'index.html' } });
+    await writeFile(join(work, 'leaky/.env'), 'A=1');
+    expect((await ac(['deploy', 'leaky', '--allow-secrets'])).ok).toBe(true);
+  });
+
+  it('lists, inspects, deletes, restores and purges', async () => {
+    const listed = await ac(['list']);
+    expect(listed.artifacts.length).toBeGreaterThanOrEqual(3);
+    const info = await ac(['info', link]);
+    expect(info.artifact.versions.map((v: any) => v.number)).toEqual([2, 1]);
+    expect((await ac(['remove', link])).deleted).toBe(true);
+    expect((await ac(['list', '--all'])).artifacts.some((a: any) => a.deletedAt)).toBe(true);
+    expect((await ac(['restore', link])).ok).toBe(true);
+    expect((await ac(['remove', link, '--purge'])).purged).toBe(true);
+  });
+
+  it('does not sign in again by itself after logout', async () => {
+    expect((await ac(['logout'])).status).toBe('signed-out');
+    const denied = await ac(['deploy', 'site']);
+    expect(denied.error.code).toBe('LOGGED_OUT');
+    expect((await ac(['whoami'])).signedIn).toBe(false);
+  });
+
+  it('publishes with an access token in CI and rejects an empty one', async () => {
+    const web = await signIn(h, 'dev@team.example');
+    const created = await h.fetch(`${base}/api/v1/tokens`, {
+      method: 'POST',
+      headers: { cookie: web, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'ci', expiresInDays: 30 }),
+    });
+    const key = ((await created.json()) as any).token.key as string;
+    const result = await ac(['deploy', 'site'], {
+      ARTIFACT_CENTER_TOKEN: key,
+      ARTIFACT_CENTER_HOME: join(work, 'ci-home'),
+    });
+    expect(result.ok).toBe(true);
+    const empty = await ac(['whoami'], { ARTIFACT_CENTER_TOKEN: '' });
+    expect(empty.error.code).toBe('TOKEN_EMPTY');
+    const bad = await ac(['list'], { ARTIFACT_CENTER_TOKEN: 'artc_invalid' });
+    expect(bad.error.code).toBe('TOKEN_INVALID');
+  });
+});

@@ -1,0 +1,116 @@
+import { CliError, parseArgs } from './args';
+import { deploy, info, list, login, logout, remove, restore, whoami } from './commands';
+import { resolveServer } from './config';
+import { CLI_VERSION, latestCli } from './http';
+
+const HELP = `Artifact Center CLI ${CLI_VERSION}: publish static sites, HTML reports and files, and get a link.
+Output is one JSON object on stdout; progress goes to stderr.
+
+Usage: node artifact-center.mjs <command> [options]
+
+Commands:
+  deploy <path>              Publish a directory with index.html, a single .html page, or any single file.
+    --update <link>          Publish a new version of an existing artifact (the link stays the same).
+    --title <title>          Set the title (otherwise the page <title> or the file name; kept on updates).
+    --private                Only you can open it (the default for new artifacts).
+    --link                   Anyone with the link can open the latest version (new artifacts only).
+    --share <emails>         Also let these people open it after signing in (comma-separated).
+    --spa | --static         Serve index.html for unknown page paths, or not (detected automatically).
+    --force                  With --update: publish even if someone published a newer version meanwhile.
+    --allow-secrets          Skip the credential checks. Only when the user explicitly asks for it.
+  login                      Start a browser sign-in; prints a link for the user to confirm.
+  login --complete [--wait <seconds>]
+                             Finish the sign-in after the user confirmed it (waits up to 100 seconds).
+  logout                     Sign out on this machine.
+  whoami                     Show the server, sign-in state and storage use.
+  list [--shared] [--all]    My artifacts; --shared: artifacts shared with me; --all: include deleted ones.
+  info <link>                Details and version history.
+  remove <link> [--purge]    Delete (can be restored); --purge deletes permanently.
+  restore <link>             Restore a deleted artifact.
+
+Global options:
+  --server <url>             Artifact Center server (default: ARTIFACT_CENTER_SERVER, then the skill's server.json).
+  --version, --help
+
+Environment:
+  ARTIFACT_CENTER_SERVER     Server address.
+  ARTIFACT_CENTER_TOKEN      Access token for CI; when set, no sign-in is needed.
+  ARTIFACT_CENTER_HOME       Where credentials are stored (default ~/.config/artifact-center).
+`;
+
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(/[.-]/).map((part) => Number.parseInt(part, 10) || 0);
+  const pb = b.split(/[.-]/).map((part) => Number.parseInt(part, 10) || 0);
+  for (let i = 0; i < 3; i += 1) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  return 0;
+}
+
+export async function run(argv: string[]): Promise<{ output: Record<string, unknown>; exitCode: number }> {
+  const log = (message: string) => process.stderr.write(`${message}\n`);
+  try {
+    const args = parseArgs(argv);
+    const command = args.positional[0];
+    if (args.options.version) return { output: { ok: true, version: CLI_VERSION }, exitCode: 0 };
+    if (args.options.help || !command || command === 'help') {
+      process.stderr.write(HELP);
+      return { output: { ok: true, help: true }, exitCode: 0 };
+    }
+    const server = await resolveServer(typeof args.options.server === 'string' ? args.options.server : undefined);
+    let output: Record<string, unknown>;
+    switch (command) {
+      case 'deploy':
+      case 'publish':
+        output = await deploy(server, args, log);
+        break;
+      case 'login':
+        output = await login(server, args, log);
+        break;
+      case 'logout':
+        output = await logout(server);
+        break;
+      case 'whoami':
+        output = await whoami(server);
+        break;
+      case 'list':
+        output = await list(server, args);
+        break;
+      case 'info':
+        output = await info(server, args);
+        break;
+      case 'remove':
+        output = await remove(server, args);
+        break;
+      case 'restore':
+        output = await restore(server, args);
+        break;
+      default:
+        throw new CliError('INVALID_ARGUMENT', `Unknown command: ${command}. Run --help for the list.`);
+    }
+    if (latestCli && compareVersions(latestCli, CLI_VERSION) > 0) {
+      output.update = {
+        current: CLI_VERSION,
+        latest: latestCli,
+        message: `A newer skill is available (${latestCli}). Reinstall it from the server: ${server}/skill/install.sh`,
+      };
+    }
+    return { output, exitCode: 0 };
+  } catch (error) {
+    if (error instanceof CliError) {
+      return {
+        output: {
+          ok: false,
+          error: { code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) },
+        },
+        exitCode: 1,
+      };
+    }
+    return {
+      output: { ok: false, error: { code: 'UNEXPECTED_ERROR', message: (error as Error)?.message ?? String(error) } },
+      exitCode: 1,
+    };
+  }
+}
+
+const { output, exitCode } = await run(process.argv.slice(2));
+process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+process.exitCode = exitCode;
