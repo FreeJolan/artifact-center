@@ -33,7 +33,8 @@ import { and, count, eq, gt, inArray, isNull, sql, sum } from 'drizzle-orm';
 import type { Principal } from '../auth/principal';
 import { requirePublisher } from '../auth/principal';
 import type { AppContext } from '../context';
-import { type ArtifactRow, artifactLinks, describeAccess, listShares, loadManaged } from './access';
+import { type ArtifactRow, artifactLinks, describeAccess, listShares, loadArtifact, loadManaged } from './access';
+import { notify } from './notifications';
 import { canPublishTo, TEAM_SLUG_RE, teamBySlug, teamMismatch, teamNotFound } from './teams';
 
 const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
@@ -733,6 +734,12 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
   try {
     const published = await run;
     await removeRedundantCopies(ctx, upload.pending);
+    // A new artifact published with shares: tell those people.
+    if (!upload.artifactId && request.shares?.length) {
+      const created = await loadArtifact(ctx, published.artifactId);
+      if (created)
+        await notify(ctx, { kind: 'share.added', actor: principal.user, artifact: created, emails: request.shares });
+    }
     return published;
   } catch (error) {
     if (!(error instanceof AlreadyCompleted)) throw error;

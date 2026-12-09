@@ -32,6 +32,7 @@ import {
   teamRoleOf,
 } from './access';
 import { openThreadCounts } from './comments';
+import { notify } from './notifications';
 import { accessExpandForbidden, insertVersionFiles } from './publish';
 import { teamBySlug, teamNotFound } from './teams';
 
@@ -373,6 +374,10 @@ export async function updateShares(ctx: AppContext, principal: Principal, id: st
         .where(eq(artifacts.id, artifact.id));
     }
   });
+  const added = add.filter((email) => !current.includes(email));
+  if (added.length > 0) {
+    await notify(ctx, { kind: 'share.added', actor: principal.user, artifact, emails: added });
+  }
   return getArtifactDetail(ctx, principal, id);
 }
 

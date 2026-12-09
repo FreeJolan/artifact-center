@@ -1,6 +1,7 @@
 import { languagePreference, setLanguage, t } from '../i18n.js';
 import { api, copyText, dialog, fill, formatDateTime, formatTime, h, showError, toast } from '../lib.js';
 import { render, setTheme, signInUrl, state, storedTheme } from '../shell.js';
+import { webhookForm } from './webhook.js';
 
 function choice(name, current, options, onChange) {
   return h(
@@ -226,7 +227,73 @@ export async function settingsPage() {
         tokens,
       ),
       h('section', { class: 'card' }, h('h2', { class: 'card-title' }, t('settings.sessions')), sessions),
+      notificationsCard(),
     ),
   );
   await Promise.all([loadTokens(), loadSessions()]).catch(showError);
+}
+
+const KINDS = ['share.added', 'comment.created', 'comment.replied', 'team.invited'];
+
+/** Which emails to get, and a webhook for everything. */
+function notificationsCard() {
+  const emails = h('div', { class: 'section-body' }, h('p', { class: 'muted' }, t('loading')));
+  let settings = null;
+  const load = async () => {
+    settings = await api('/settings/notifications');
+    return settings.webhook;
+  };
+  const drawEmails = () => {
+    fill(
+      emails,
+      settings.emailAvailable ? null : h('p', { class: 'hint' }, t('notifications.noEmail')),
+      KINDS.map((kind) =>
+        h(
+          'label',
+          { class: 'check-row' },
+          h('input', {
+            type: 'checkbox',
+            checked: settings.email[kind],
+            disabled: !settings.emailAvailable,
+            onchange: async (event) => {
+              try {
+                settings = await api('/settings/notifications', {
+                  method: 'PUT',
+                  body: { email: { [kind]: event.target.checked } },
+                });
+                toast(t('saved'));
+              } catch (error) {
+                showError(error);
+                drawEmails();
+              }
+            },
+          }),
+          t(`notifications.email.${kind}`),
+        ),
+      ),
+    );
+  };
+  const webhook = webhookForm({
+    load: async () => {
+      const hook = await load();
+      drawEmails();
+      return hook;
+    },
+    save: async (value) => {
+      const result = await api('/settings/notifications', { method: 'PUT', body: { webhook: value } });
+      settings = result;
+      return result;
+    },
+    test: () => api('/settings/notifications/test', { method: 'POST' }),
+  });
+  return h(
+    'section',
+    { class: 'card' },
+    h('h2', { class: 'card-title' }, t('notifications.title')),
+    h('p', { class: 'hint' }, t('notifications.hint')),
+    h('h3', { class: 'section-title' }, t('notifications.emailTitle')),
+    emails,
+    h('h3', { class: 'section-title' }, t('notifications.webhookTitle')),
+    webhook,
+  );
 }

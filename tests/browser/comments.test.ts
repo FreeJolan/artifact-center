@@ -62,7 +62,7 @@ describe('comments', () => {
     await page.waitForSelector('.comment-float:not([hidden])', { timeout: 10_000 });
     await comment(page, 'Which quarter?');
     await expect(page.locator('.thread .comment-quote').first().textContent()).resolves.toBe('quarterly revenue');
-    await expect(page.locator('.count-badge').textContent()).resolves.toBe('1');
+    await expect(page.locator('.viewer-actions .count-badge').textContent()).resolves.toBe('1');
     // The page highlights the passage (without changing its DOM).
     await frame.waitForFunction(() => (CSS as any).highlights?.get('artc-comment')?.size === 1, null, {
       timeout: 10_000,

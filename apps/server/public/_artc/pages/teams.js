@@ -2,6 +2,7 @@
 import { t } from '../i18n.js';
 import { ApiError, api, dialog, fill, formatTime, h, navigate, routeLink, showError, toast } from '../lib.js';
 import { render, signInUrl, state } from '../shell.js';
+import { webhookForm } from './webhook.js';
 
 const ROLES = ['admin', 'member', 'viewer'];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -396,6 +397,19 @@ export async function teamSettingsPage(slug) {
             )
           : null,
       ),
+      admin
+        ? h(
+            'section',
+            { class: 'card' },
+            h('h2', { class: 'card-title' }, t('teams.webhook')),
+            h('p', { class: 'hint' }, t('teams.webhookHint')),
+            webhookForm({
+              load: async () => (await api(`/teams/${slug}/webhook`)).webhook,
+              save: (value) => api(`/teams/${slug}/webhook`, { method: 'PUT', body: value ?? { url: null } }),
+              test: () => api(`/teams/${slug}/webhook/test`, { method: 'POST' }),
+            }),
+          )
+        : null,
       h(
         'section',
         { class: 'card section-danger' },
