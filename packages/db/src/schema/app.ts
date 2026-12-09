@@ -328,7 +328,28 @@ export const blobs = pgTable('blobs', {
   /** The server already ran the credential scan on this content. */
   scanned: boolean('scanned').notNull().default(false),
   createdAt: createdAt(),
+  /** An open upload reuses this blob without sending it again: it is kept at least until then. */
+  heldUntil: timestamp('held_until', { withTimezone: true }),
+  /** When the hourly job found that no version refers to it; it is deleted 24 hours later if that is still true. */
+  orphanedAt: timestamp('orphaned_at', { withTimezone: true }),
 });
+
+/**
+ * Storage objects to delete (design phase 3, section 4): the blob's row is deleted first and its object queued here in
+ * the same transaction, so a failed object deletion is retried and never leaves a row without its bytes. Finished
+ * rows are kept 30 days for the statistics.
+ */
+export const storageDeletions = pgTable(
+  'storage_deletions',
+  {
+    storageKey: text('storage_key').primaryKey(),
+    size: bigint('size', { mode: 'number' }).notNull(),
+    createdAt: createdAt(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    attempts: integer('attempts').notNull().default(0),
+  },
+  (t) => [index('storage_deletions_deleted_idx').on(t.deletedAt)],
+);
 
 export interface UploadRequest {
   kind: ArtifactKind;
