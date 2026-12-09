@@ -29,6 +29,7 @@
     "embedded-postgres": "17.12.0-beta.19",
     "esbuild": "0.28.2",
     "hono": "4.13.24",
+    "oauth2-mock-server": "9.3.0",
     "playwright": "1.65.1",
     "tsx": "4.23.15",
     "typescript": "6.0.3",

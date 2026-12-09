@@ -161,7 +161,8 @@ export async function startBrowserServer(env: Record<string, string> = {}): Prom
   const h = await createHarness({ APP_URL: appUrl, FILES_DOMAIN: CONTENT_DOMAIN, ...env });
   harness = h;
 
-  const proxySettings = { server: `http://127.0.0.1:${proxy.port}` };
+  // Services on this machine (a mock sign-in provider) are reached directly.
+  const proxySettings = { server: `http://127.0.0.1:${proxy.port}`, bypass: '127.0.0.1,localhost' };
   // Chromium refuses service workers over an untrusted certificate unless certificate errors are ignored entirely.
   const launch = (options: LaunchOptions = {}) =>
     ENGINES[ENGINE].launch({

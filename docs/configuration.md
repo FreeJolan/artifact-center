@@ -36,7 +36,7 @@ Configure at least one method.
 | --- | --- |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | A GitHub OAuth app. Callback URL: `APP_URL/api/auth/callback/github`. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | A Google OAuth client. Callback URL: `APP_URL/api/auth/callback/google`. |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_NAME` | Any OpenID Connect provider (Okta, Keycloak, Authentik, Entra ID…). Callback URL: `APP_URL/api/auth/oauth2/callback/oidc`. `OIDC_NAME` is the button label. |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_NAME` | Any OpenID Connect provider (Okta, Keycloak, Authentik, Entra ID…). Callback URL: `APP_URL/api/auth/callback/oidc`. `OIDC_NAME` is the button label. |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Email sign-in links through [Resend](https://resend.com). `EMAIL_FROM` is like `Artifact Center <noreply@mail.example.com>`. |
 
 Only verified email addresses can sign in.
