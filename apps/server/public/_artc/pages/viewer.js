@@ -1,5 +1,5 @@
 import { t } from '../i18n.js';
-import { ApiError, api, copyText, fill, h, icon, routeLink, showError } from '../lib.js';
+import { ApiError, api, copyText, dialog, fill, formatBytes, h, icon, routeLink, showError } from '../lib.js';
 import { render, signInUrl, state } from '../shell.js';
 import { visibilityChip } from './home.js';
 
@@ -215,6 +215,52 @@ function downloadCard(artifact, file, url) {
   );
 }
 
+/** A file name from an artifact, reduced to a plain name. */
+function safeFileName(name) {
+  const base = String(name ?? '')
+    .split(/[\\/]/)
+    .pop()
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+    .slice(0, 200);
+  return base && base !== '.' && base !== '..' ? base : 'download';
+}
+
+let downloadPrompt = false;
+
+/**
+ * Saves a file the embedded page handed over (see e1.js). Without a recent user action in the page, which a page
+ * could fake by sending the message itself, the viewer asks first; it never shows more than one such question.
+ */
+function saveDownload(name, blob) {
+  const file = safeFileName(name);
+  const save = () => {
+    const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
+    const link = h('a', { href: url, download: file, hidden: true });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+  if (navigator.userActivation?.isActive) {
+    save();
+    return;
+  }
+  if (downloadPrompt) return;
+  downloadPrompt = true;
+  dialog({
+    title: t('viewer.download.title'),
+    body: h('p', {}, t('viewer.download.body', { name: file, size: formatBytes(blob.size) })),
+    buttons: [
+      { label: t('cancel'), value: false, kind: 'plain' },
+      { label: t('viewer.download'), value: true, kind: 'primary' },
+    ],
+  }).then((confirmed) => {
+    downloadPrompt = false;
+    if (confirmed) save();
+  });
+}
+
 /**
  * Embeds the artifact from its own origin. Public latest versions load directly; everything else goes through the
  * platform's /embed page, which checks access and hands the content host a one-time token.
@@ -247,6 +293,7 @@ function mountFrame(stage, artifact, version, kind, path, signal, onNavigate) {
       if (data?.ns !== 'artc') return;
       if (data.type === 'loaded') hello();
       if ((data.type === 'ready' || data.type === 'location') && typeof data.path === 'string') onNavigate(data.path);
+      if (data.type === 'download' && data.blob instanceof Blob) saveDownload(data.name, data.blob);
     },
     { signal },
   );
