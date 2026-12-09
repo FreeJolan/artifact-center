@@ -391,3 +391,27 @@ export async function openThreadCounts(ctx: AppContext, ids: string[]): Promise<
     .groupBy(comments.artifactId);
   return new Map(rows.map((row) => [row.artifactId, row.n]));
 }
+
+/** Answers a thread and tells everyone who wrote in it, and the owner (the API and the MCP server). */
+export async function replyAndNotify(
+  ctx: AppContext,
+  principal: Principal,
+  threadId: string,
+  body: Record<string, unknown>,
+) {
+  const result = await reply(ctx, principal, threadId, body);
+  const { artifact, root, comment } = result;
+  const authors = await ctx.db
+    .selectDistinct({ id: comments.authorId })
+    .from(comments)
+    .where(or(eq(comments.id, root.id), eq(comments.parentId, root.id)));
+  const { notify } = await import('./notifications');
+  await notify(ctx, {
+    kind: 'comment.replied',
+    actor: principal.user,
+    artifact,
+    comment: { id: comment.id, body: comment.body, quote: root.anchor?.exact },
+    userIds: [...authors.map((row) => row.id), artifact.ownerId],
+  });
+  return result;
+}

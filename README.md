@@ -8,7 +8,7 @@ Your agent runs one command; the link stays the same when it publishes an update
 
 ## Features
 
-- **Publish from any agent.** An [Agent Skill](https://agentskills.io) with a zero-dependency CLI works with Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and others. Your instance serves the skill already configured for itself.
+- **Publish from any agent.** An [Agent Skill](https://agentskills.io) with a zero-dependency CLI works with Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot and others. Your instance serves the skill already configured for itself. Clients that prefer tools can use its [MCP server](docs/mcp.md).
 - **Versions.** Every update adds a version behind the same link; unchanged content is detected; old versions can be made the latest again.
 - **Private by default.** Share with people by email (they sign in to view), send a temporary link that expires, or let anyone with the link open the latest version.
 - **Teams.** Publish into a team space: members manage its artifacts, viewers read them, and removing someone cuts their access at once.
