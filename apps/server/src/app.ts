@@ -1,6 +1,6 @@
 import { isHost, parseContentHost } from '@artifact-center/core';
 import { createDatabase, type Database } from '@artifact-center/db';
-import { type BlobStore, LocalBlobStore, S3BlobStore } from '@artifact-center/storage';
+import { type BlobStore, cachingStore, LocalBlobStore, S3BlobStore } from '@artifact-center/storage';
 import { Hono } from 'hono';
 import { createAuth } from './auth/auth';
 import type { Config } from './config';
@@ -8,7 +8,7 @@ import type { AppContext } from './context';
 import { createGateway } from './gateway/gateway';
 import { type EmailSender, resendSender } from './lib/email';
 import { hostOf } from './lib/http';
-import { recordTiming, serverTiming, timedStore } from './lib/timing';
+import { serverTiming, timedStore, timingFor } from './lib/timing';
 import { createPlatform } from './platform/platform';
 import { defaultSkillRoot } from './platform/skill';
 import { VERSION } from './version';
@@ -28,6 +28,14 @@ export function createStore(config: Config): BlobStore {
   return new S3BlobStore({ endpoint, region, bucket, accessKeyId, secretAccessKey, forcePathStyle });
 }
 
+/** Small files are kept in memory: blobs never change, so the cache is always correct (see cachingStore). */
+function withCache(config: Config, store: BlobStore): BlobStore {
+  if (config.blobCacheBytes === 0) return store;
+  return cachingStore(store, { maxBytes: config.blobCacheBytes, maxObjectBytes: Math.min(MiB, config.blobCacheBytes) });
+}
+
+const MiB = 1024 * 1024;
+
 export function createAppContext(
   config: Config,
   overrides: ContextOverrides = {},
@@ -35,7 +43,7 @@ export function createAppContext(
   let close: (() => Promise<void>) | undefined;
   let db = overrides.db;
   if (!db) {
-    const handle = createDatabase(config.databaseUrl, { onQuery: (ms) => recordTiming('db', ms) });
+    const handle = createDatabase(config.databaseUrl, { onQueryStart: () => timingFor('db') });
     db = handle.db;
     close = handle.close;
   }
@@ -44,7 +52,7 @@ export function createAppContext(
   return {
     config,
     db,
-    store: timedStore(overrides.store ?? createStore(config)),
+    store: withCache(config, timedStore(overrides.store ?? createStore(config))),
     auth: createAuth({ config, db, sendEmail }),
     sendEmail,
     now: overrides.now ?? (() => new Date()),

@@ -10,7 +10,7 @@ import EmbeddedPostgres from 'embedded-postgres';
 import { Hono } from 'hono';
 import { createApp, createAppContext } from '../apps/server/src/app';
 import { loadConfig } from '../apps/server/src/config';
-import { recordTiming } from '../apps/server/src/lib/timing';
+import { timingFor } from '../apps/server/src/lib/timing';
 
 const root = join(import.meta.dirname, '..');
 const data = join(root, '.data');
@@ -46,7 +46,7 @@ const env = {
   ...process.env,
 };
 const config = loadConfig(env);
-const handle = createDatabase(config.databaseUrl, { onQuery: (ms) => recordTiming('db', ms) });
+const handle = createDatabase(config.databaseUrl, { onQueryStart: () => timingFor('db') });
 await runMigrations(handle.db);
 const ctx = createAppContext(config, {
   db: handle.db,

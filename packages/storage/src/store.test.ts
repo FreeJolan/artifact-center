@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { cachingStore } from './cache';
 import { LocalBlobStore } from './local';
 import { S3BlobStore } from './s3';
 import { type BlobStore, blobKey, IntegrityError } from './types';
@@ -108,5 +109,80 @@ describe.runIf(hasS3)('S3BlobStore (live bucket)', () => {
     expect(got.headers.get('content-type')).toBe('application/pdf');
     expect(got.headers.get('content-disposition')).toBe('attachment; filename="x.pdf"');
     await store.delete(key);
+  });
+});
+
+contract('LocalBlobStore behind the cache', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'artifact-center-cache-'));
+  return {
+    store: cachingStore(new LocalBlobStore(dir), { maxBytes: 1024, maxObjectBytes: 512 }),
+    cleanup: () => rm(dir, { recursive: true, force: true }),
+  };
+});
+
+describe('cachingStore', () => {
+  /** A store that counts reads, in front of a local store. */
+  async function counted() {
+    const dir = await mkdtemp(join(tmpdir(), 'artifact-center-cache-'));
+    const inner = new LocalBlobStore(dir);
+    const reads: string[] = [];
+    const spy: BlobStore = {
+      kind: inner.kind,
+      presignPut: async () => null,
+      writeVerified: (key, body, size, sha) => inner.writeVerified(key, body, size, sha),
+      head: (key) => inner.head(key),
+      get: (key, range) => {
+        reads.push(range ? `${key}@${range.start}-${range.end}` : key);
+        return inner.get(key, range);
+      },
+      presignGet: async () => null,
+      delete: (key) => inner.delete(key),
+    };
+    const put = async (text: string, id: string) => {
+      const data = Buffer.from(text);
+      const key = blobKey(sha256(data), id);
+      await inner.writeVerified(key, streamOf(data), data.length, sha256(data));
+      return key;
+    };
+    return { dir, spy, reads, put };
+  }
+
+  it('reads small objects from storage once, then serves them and their ranges from memory', async () => {
+    const { dir, spy, reads, put } = await counted();
+    const store = cachingStore(spy, { maxBytes: 100, maxObjectBytes: 50 });
+    const key = await put('cached content', 'a');
+    expect(await text((await store.get(key))!.body)).toBe('cached content');
+    expect(await text((await store.get(key))!.body)).toBe('cached content');
+    const part = await store.get(key, { start: 7, end: 13 });
+    expect(part?.range).toEqual({ start: 7, end: 13 });
+    expect(await text(part!.body)).toBe('content');
+    expect(reads).toEqual([key]);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('does not keep large objects, evicts the least recently used, and forgets deleted keys', async () => {
+    const { dir, spy, reads, put } = await counted();
+    const store = cachingStore(spy, { maxBytes: 20, maxObjectBytes: 12 });
+    const large = await put('x'.repeat(13), 'large');
+    await text((await store.get(large))!.body);
+    await text((await store.get(large))!.body);
+    expect(reads.filter((k) => k === large)).toHaveLength(2);
+
+    const first = await put('first-obj', 'b');
+    const second = await put('second-ob', 'c');
+    await text((await store.get(first))!.body);
+    await text((await store.get(second))!.body);
+    // 18 bytes cached; reading the first again makes the second the least recently used.
+    await text((await store.get(first))!.body);
+    const third = await put('third', 'd');
+    await text((await store.get(third))!.body);
+    reads.length = 0;
+    await text((await store.get(first))!.body);
+    await text((await store.get(second))!.body);
+    expect(reads).toEqual([second]);
+
+    await store.delete(first);
+    expect(await store.get(first)).toBeNull();
+    await rm(dir, { recursive: true, force: true });
   });
 });

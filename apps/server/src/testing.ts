@@ -10,6 +10,7 @@ import { createApp, createAppContext } from './app';
 import { loadConfig } from './config';
 import type { AppContext } from './context';
 import type { EmailMessage } from './lib/email';
+import { timingFor } from './lib/timing';
 
 export const APP = 'http://localhost:8787';
 export const FILES = 'localhost:8787';
@@ -28,7 +29,7 @@ export async function createHarness(
   env: Record<string, string> = {},
   overrides: { skillRoot?: string | null } = {},
 ): Promise<Harness> {
-  const handle: DatabaseHandle = await createTestDatabase();
+  const handle: DatabaseHandle = await createTestDatabase({ onQueryStart: () => timingFor('db') });
   const dir = await mkdtemp(join(tmpdir(), 'artifact-center-test-'));
   const config = loadConfig({
     APP_URL: APP,

@@ -40,6 +40,8 @@ export interface Config {
   userStorageLimitBytes: number;
   /** Seconds a content cookie stays valid. */
   contentCookieTtl: number;
+  /** Bytes of small files kept in memory per server instance (0 turns the cache off). */
+  blobCacheBytes: number;
 }
 
 export class ConfigError extends Error {
@@ -193,6 +195,9 @@ export function loadConfig(env: Env = process.env): Config {
   if (!Number.isInteger(limits.maxFiles) || limits.maxFiles <= 0)
     problems.push('MAX_FILES must be a positive integer.');
   const userStorageLimitBytes = megabytes(env, 'USER_STORAGE_LIMIT_MB', 2048 * MiB, problems);
+  const blobCacheMb = env.BLOB_CACHE_MB === undefined || env.BLOB_CACHE_MB === '' ? 64 : Number(env.BLOB_CACHE_MB);
+  if (!Number.isInteger(blobCacheMb) || blobCacheMb < 0)
+    problems.push('BLOB_CACHE_MB must be a whole number of megabytes (0 turns the cache off).');
 
   if (problems.length > 0) throw new ConfigError(problems);
 
@@ -216,5 +221,6 @@ export function loadConfig(env: Env = process.env): Config {
     limits,
     userStorageLimitBytes,
     contentCookieTtl: 4 * 60 * 60,
+    blobCacheBytes: Math.max(0, blobCacheMb) * MiB,
   };
 }
