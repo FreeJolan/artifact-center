@@ -230,7 +230,7 @@ export async function adminPage() {
   });
 
   const tab = new URLSearchParams(location.search).get('tab') ?? 'people';
-  const TABS = ['people', 'teams', 'storage'];
+  const TABS = ['people', 'teams', 'storage', 'stats'];
   const tabs = h(
     'div',
     { class: 'tabs', role: 'tablist' },
@@ -252,6 +252,13 @@ export async function adminPage() {
     ),
   );
 
+  if (tab === 'stats') {
+    const body = h('div', { class: 'stats' }, h('p', { class: 'muted' }, t('loading')));
+    render('admin', h('div', { class: 'page-narrow' }, h('h1', { class: 'page-title' }, t('nav.admin')), tabs, body));
+    const { statsTab } = await import('./stats.js');
+    await statsTab(body);
+    return;
+  }
   if (tab === 'teams') {
     const body = h('div', { class: 'section-body' }, h('p', { class: 'muted' }, t('loading')));
     render(
