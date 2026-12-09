@@ -25,14 +25,16 @@ export function gatewayPage(title: Messages, body: Messages): string {
 export interface PlatformPageAction {
   label: Messages;
   href: string;
-  /** Open in the top-level window (used from inside the viewer's iframe). */
-  top?: boolean;
+  /**
+   * Open in a new tab. Used inside the viewer's iframe, whose sandbox allows popups but not navigating the top window.
+   */
+  newTab?: boolean;
 }
 
 /** A static page on the platform host in the viewer's language. */
 export function platformPage(locale: Locale, title: Messages, body: Messages, action?: PlatformPageAction): string {
   const button = action
-    ? `<a class="button" href="${escapeHtml(action.href)}"${action.top ? ' target="_top"' : ''}>${escapeHtml(action.label[locale])}</a>`
+    ? `<a class="button" href="${escapeHtml(action.href)}"${action.newTab ? ' target="_blank" rel="noopener"' : ''}>${escapeHtml(action.label[locale])}</a>`
     : '';
   return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title[locale])} · Artifact Center</title><style>${STYLE}</style></head><body><main>

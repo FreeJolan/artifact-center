@@ -102,7 +102,7 @@ export function sameOriginPath(value: string | null | undefined): string {
   try {
     const url = new URL(value, SAFE_BASE);
     if (url.origin !== SAFE_BASE) return '/';
-    return `${url.pathname}${url.search}`;
+    return `${url.pathname}${url.search}${url.hash}`;
   } catch {
     return '/';
   }

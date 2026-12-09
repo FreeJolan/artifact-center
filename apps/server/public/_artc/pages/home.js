@@ -209,18 +209,47 @@ export async function homePage(scope) {
     draw();
   };
 
+  // Applies a change made in the detail panel to the loaded rows, keeping pages loaded with "Show more".
+  const applyChange = (id, next) => {
+    const index = items.findIndex((item) => item.id === id);
+    const belongs = next && Boolean(next.deletedAt) === showDeleted;
+    if (index !== -1 && !belongs) items.splice(index, 1);
+    else if (index !== -1) items[index] = next;
+    else if (belongs) items.unshift(next);
+    items.sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? 1 : -1) : a.updatedAt < b.updatedAt ? 1 : -1));
+    draw();
+  };
+
+  const closePanel = () => {
+    delete panel.dataset.artifact;
+    panel.hidden = true;
+    draw();
+  };
+
   const select = (id) => {
     history.replaceState(null, '', `${location.pathname}${location.search}#${id}`);
     draw();
     openDetail(id, panel, {
-      onChange: () => load().catch(showError),
+      onChange: (next) => applyChange(id, next),
       onClose: () => {
         history.replaceState(null, '', `${location.pathname}${location.search}`);
-        panel.hidden = true;
-        draw();
+        closePanel();
       },
     });
   };
+
+  const leave = new AbortController();
+  window.addEventListener('artc:leave', () => leave.abort(), { once: true });
+  // Back and forward between /#<id> entries change only the fragment.
+  window.addEventListener(
+    'hashchange',
+    () => {
+      const id = location.hash.slice(1);
+      if (/^[0-9a-hjkmnp-tv-z]{12}$/.test(id) && scope === 'mine') select(id);
+      else if (!id) closePanel();
+    },
+    { signal: leave.signal },
+  );
 
   search.addEventListener('input', draw);
   more.addEventListener('click', () => load(nextCursor).catch(showError));
@@ -255,19 +284,24 @@ function emptyState(scope, deleted) {
 /** The detail panel for one artifact the user owns. */
 async function openDetail(id, panel, { onChange, onClose }) {
   panel.hidden = false;
+  panel.dataset.artifact = id;
+  // Rows can be clicked faster than details load: only the latest selection may draw into the panel.
+  const current = () => panel.dataset.artifact === id;
   fill(panel, h('p', { class: 'muted panel-loading' }, t('loading')));
   let artifact;
   try {
     artifact = (await api(`/artifacts/${id}`)).artifact;
   } catch (error) {
+    if (!current()) return;
     showError(error);
     onClose();
     return;
   }
+  if (!current()) return;
   const refresh = async (next) => {
     artifact = next ?? (await api(`/artifacts/${id}`)).artifact;
-    draw();
-    onChange();
+    onChange(artifact);
+    if (current()) draw();
   };
   const run = async (fn, success) => {
     try {
@@ -514,7 +548,7 @@ async function openDetail(id, panel, { onChange, onClose }) {
         await api(`/artifacts/${id}`, { method: 'DELETE' });
         toast(t('detail.deleted'));
         onClose();
-        onChange();
+        onChange(null);
       } catch (error) {
         showError(error);
       }
@@ -543,7 +577,7 @@ async function openDetail(id, panel, { onChange, onClose }) {
         await api(`/artifacts/${id}/purge`, { method: 'POST', body: { confirm: ok } });
         toast(t('detail.purged'));
         onClose();
-        onChange();
+        onChange(null);
       } catch (error) {
         showError(error);
       }

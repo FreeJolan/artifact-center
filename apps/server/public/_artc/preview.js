@@ -1,7 +1,7 @@
 // Previews of single-file artifacts on the platform page. File content is untrusted: text is inserted as text nodes,
 // and Markdown and highlighted code go through DOMPurify with narrow allowlists and come back as DOM fragments.
 import { t } from './i18n.js';
-import { formatBytes, formatDateTime, h, icon } from './lib.js';
+import { fill, formatBytes, formatDateTime, h, icon } from './lib.js';
 
 let kitPromise = null;
 /** marked, DOMPurify and highlight.js, bundled into one module loaded on demand. */
@@ -11,7 +11,12 @@ export function loadKit() {
 }
 
 const HIGHLIGHT_LIMIT = 512 * 1024;
+/** Guessing the language of unlabeled code is slow (seconds for hundreds of KiB): only guess for short snippets. */
+const AUTO_DETECT_LIMIT = 32 * 1024;
 const TABLE_ROW_LIMIT = 2000;
+const TABLE_COLUMN_LIMIT = 100;
+/** Rows are cut further for wide tables so that no table has more cells than this. */
+const TABLE_CELL_LIMIT = 50_000;
 const JSON_TREE_LIMIT = 256 * 1024;
 
 const MARKDOWN_TAGS = [
@@ -81,7 +86,12 @@ function sanitizeMarkdown(kit, html) {
       if (node.getAttribute('type') !== 'checkbox') node.remove();
       else node.setAttribute('disabled', '');
     }
-    if (node.hasAttribute('class') && !/^(language-[\w-]+|hljs[\w -]*)$/.test(node.getAttribute('class')))
+    // Only the language of fenced code survives. Any other class would let the file use the app's own styles, for
+    // example to draw a fake dialog over the page.
+    if (
+      node.hasAttribute('class') &&
+      !(node.tagName === 'CODE' && /^language-[\w-]+$/.test(node.getAttribute('class') ?? ''))
+    )
       node.removeAttribute('class');
   });
   const fragment = purifier.sanitize(html, {
@@ -94,18 +104,57 @@ function sanitizeMarkdown(kit, html) {
     const alt = img.getAttribute('alt');
     img.replaceWith(document.createTextNode(alt ? `[${alt}]` : ''));
   }
+  addHeadingIds(fragment);
   return fragment;
+}
+
+/** GitHub-style anchor names, so that `[link](#some-heading)` works. */
+function slug(text) {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/\s/g, '-');
+}
+
+/**
+ * Gives headings ids for fragment links. The ids are made here, never taken from the file, and carry a prefix so
+ * that they cannot clobber names the page's own code uses.
+ */
+function addHeadingIds(fragment) {
+  const used = new Map();
+  for (const heading of fragment.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+    const base = slug(heading.textContent ?? '') || 'section';
+    const count = used.get(base) ?? 0;
+    used.set(base, count + 1);
+    heading.id = `user-content-${count ? `${base}-${count}` : base}`;
+  }
+}
+
+/** Fragment links scroll within the preview instead of changing the page address. */
+function followFragmentLinks(container) {
+  container.addEventListener('click', (event) => {
+    const link = event.target instanceof Element ? event.target.closest('a[href^="#"]') : null;
+    if (!link) return;
+    event.preventDefault();
+    let name;
+    try {
+      name = decodeURIComponent(link.getAttribute('href').slice(1)).toLowerCase();
+    } catch {
+      return;
+    }
+    if (!name) return;
+    container.querySelector(`#${CSS.escape(`user-content-${name}`)}`)?.scrollIntoView({ block: 'start' });
+  });
 }
 
 function highlighted(kit, code, language) {
   const { hljs, DOMPurify } = kit;
   if (code.length > HIGHLIGHT_LIMIT) return document.createTextNode(code);
+  if (language ? !hljs.getLanguage(language) : code.length > AUTO_DETECT_LIMIT) return document.createTextNode(code);
   let html;
   try {
-    html =
-      language && hljs.getLanguage(language)
-        ? hljs.highlight(code, { language, ignoreIllegals: true }).value
-        : hljs.highlightAuto(code).value;
+    html = language ? hljs.highlight(code, { language, ignoreIllegals: true }).value : hljs.highlightAuto(code).value;
   } catch {
     return document.createTextNode(code);
   }
@@ -161,12 +210,26 @@ function jsonNode(value, key, depth) {
   return details;
 }
 
-/** Parses CSV or TSV with quoted fields. Returns rows of cells. */
-export function parseDelimited(text, delimiter) {
+/**
+ * Parses CSV or TSV with quoted fields, up to `maxRows` rows of `maxColumns` cells. Reports whether rows or columns
+ * were left out.
+ */
+export function parseDelimited(
+  text,
+  delimiter,
+  { maxRows = TABLE_ROW_LIMIT + 1, maxColumns = TABLE_COLUMN_LIMIT } = {},
+) {
   const rows = [];
   let row = [];
   let cell = '';
   let quoted = false;
+  let rowsTruncated = false;
+  let columnsTruncated = false;
+  const endCell = () => {
+    if (row.length < maxColumns) row.push(cell);
+    else columnsTruncated = true;
+    cell = '';
+  };
   for (let i = 0; i < text.length; i += 1) {
     const char = text[i];
     if (quoted) {
@@ -177,23 +240,23 @@ export function parseDelimited(text, delimiter) {
         } else quoted = false;
       } else cell += char;
     } else if (char === '"' && cell === '') quoted = true;
-    else if (char === delimiter) {
-      row.push(cell);
-      cell = '';
-    } else if (char === '\n' || char === '\r') {
+    else if (char === delimiter) endCell();
+    else if (char === '\n' || char === '\r') {
       if (char === '\r' && text[i + 1] === '\n') i += 1;
-      row.push(cell);
+      endCell();
       rows.push(row);
       row = [];
-      cell = '';
-      if (rows.length > TABLE_ROW_LIMIT) break;
+      if (rows.length >= maxRows) {
+        rowsTruncated = i + 1 < text.length;
+        return { rows, rowsTruncated, columnsTruncated };
+      }
     } else cell += char;
   }
   if (cell !== '' || row.length > 0) {
-    row.push(cell);
+    endCell();
     rows.push(row);
   }
-  return rows;
+  return { rows, rowsTruncated, columnsTruncated };
 }
 
 function guessDelimiter(path, text) {
@@ -205,10 +268,11 @@ function guessDelimiter(path, text) {
 }
 
 function tableView(data) {
-  const rows = parseDelimited(data.text, guessDelimiter(data.path, data.text));
+  const { rows, rowsTruncated, columnsTruncated } = parseDelimited(data.text, guessDelimiter(data.path, data.text));
   if (rows.length === 0) return h('p', { class: 'muted' }, t('preview.empty'));
   const [head, ...body] = rows;
-  const shown = body.slice(0, TABLE_ROW_LIMIT);
+  const width = Math.max(1, ...rows.slice(0, 50).map((row) => row.length));
+  const shown = body.slice(0, Math.min(TABLE_ROW_LIMIT, Math.floor(TABLE_CELL_LIMIT / width)));
   return h(
     'div',
     { class: 'table-wrap' },
@@ -236,9 +300,10 @@ function tableView(data) {
         ),
       ),
     ),
-    body.length > TABLE_ROW_LIMIT
-      ? h('p', { class: 'hint' }, t('preview.rowsTruncated', { count: TABLE_ROW_LIMIT }))
+    rowsTruncated || body.length > shown.length
+      ? h('p', { class: 'hint' }, t('preview.rowsTruncated', { count: shown.length }))
       : null,
+    columnsTruncated ? h('p', { class: 'hint' }, t('preview.columnsTruncated', { count: TABLE_COLUMN_LIMIT })) : null,
   );
 }
 
@@ -319,7 +384,9 @@ export async function renderPreview(kind, data, directUrl) {
       fill(block, highlighted(kit, block.textContent ?? '', language));
       block.classList.add('hljs');
     }
-    return frame(data, directUrl, h('div', { class: 'markdown' }, fragment));
+    const body = h('div', { class: 'markdown' }, fragment);
+    followFragmentLinks(body);
+    return frame(data, directUrl, body);
   }
   if (kind === 'code') {
     const kit = await loadKit();

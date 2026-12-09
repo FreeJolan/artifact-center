@@ -142,4 +142,23 @@ describe('preview endpoint', () => {
     ).json()) as any;
     expect(notFile.error.code).toBe('NOT_A_FILE');
   });
+
+  it('describes the file of every version, since versions of a file artifact may differ in kind', async () => {
+    const v1 = await publish(h, token, { 'data.csv': 'name,score\nalice,1\n' }, { kind: 'file' });
+    await publish(h, token, { 'notes.md': '# Notes\n' }, { kind: 'file', artifactId: v1.body.artifactId });
+    const { artifact } = (await (
+      await h.fetch(`${APP}/api/v1/artifacts/${v1.body.artifactId}`, { headers: { authorization: `Bearer ${token}` } })
+    ).json()) as any;
+    expect(artifact.file).toMatchObject({ path: 'notes.md', previewKind: 'markdown' });
+    expect(artifact.versions.map((v: any) => [v.number, v.file.path, v.file.previewKind])).toEqual([
+      [2, 'notes.md', 'markdown'],
+      [1, 'data.csv', 'table'],
+    ]);
+    const old = (await (
+      await h.fetch(`${APP}/api/v1/artifacts/${v1.body.artifactId}/preview?v=1`, {
+        headers: { authorization: `Bearer ${token}` },
+      })
+    ).json()) as any;
+    expect(old).toMatchObject({ kind: 'table', path: 'data.csv' });
+  });
 });

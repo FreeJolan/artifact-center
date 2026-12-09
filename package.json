@@ -15,6 +15,7 @@
     "typecheck": "pnpm -r --parallel typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:browser": "vitest run --config vitest.browser.config.ts",
     "build": "pnpm -r build",
     "dev": "pnpm --filter @artifact-center/server build && tsx scripts/dev.ts"
   },
@@ -25,6 +26,7 @@
     "@types/node": "22.20.7",
     "embedded-postgres": "17.12.0-beta.19",
     "hono": "4.13.24",
+    "playwright": "1.65.1",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vitest": "5.1.2"

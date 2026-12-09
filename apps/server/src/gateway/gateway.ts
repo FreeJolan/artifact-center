@@ -383,7 +383,9 @@ async function serveFile(
     headers['Referrer-Policy'] = 'no-referrer';
   }
   const kind = previewKind(file.path);
-  const inline = artifact.kind === 'site' || (kind !== null && INLINE_KINDS.has(kind));
+  // `?download=1` on a single file asks for a download even for kinds a browser would show (the viewer's button).
+  const wantsDownload = artifact.kind === 'file' && new URL(request.url).searchParams.get('download') === '1';
+  const inline = artifact.kind === 'site' || (kind !== null && INLINE_KINDS.has(kind) && !wantsDownload);
   if (!inline) headers['Content-Disposition'] = contentDisposition('attachment', file.path);
 
   // Large media and single files go straight to storage, never pages or anything that can run script.

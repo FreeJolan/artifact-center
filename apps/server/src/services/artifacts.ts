@@ -158,14 +158,36 @@ export async function getArtifactDetail(ctx: AppContext, principal: Principal | 
           .orderBy(desc(versions.number))
       : [];
   const shares = isOwner ? await listShares(ctx, artifact.id) : null;
-  const [file] =
+  // A file artifact holds one file per version, and each version may hold a different kind of file.
+  const fileRows =
     artifact.kind === 'file'
       ? await ctx.db
-          .select({ path: versionFiles.path, size: versionFiles.size, contentType: versionFiles.contentType })
+          .select({
+            version: versionFiles.version,
+            path: versionFiles.path,
+            size: versionFiles.size,
+            contentType: versionFiles.contentType,
+          })
           .from(versionFiles)
-          .where(and(eq(versionFiles.artifactId, artifact.id), eq(versionFiles.version, artifact.latestVersion)))
-          .limit(1)
+          .where(
+            history.length > 0
+              ? eq(versionFiles.artifactId, artifact.id)
+              : and(eq(versionFiles.artifactId, artifact.id), eq(versionFiles.version, artifact.latestVersion)),
+          )
       : [];
+  const fileOf = (version: number) => {
+    const row = fileRows.find((candidate) => candidate.version === version);
+    return row
+      ? {
+          path: row.path,
+          size: row.size,
+          contentType: row.contentType,
+          previewKind: previewKind(row.path),
+          language: codeLanguage(row.path),
+          maybeText: maybeText(row.path),
+        }
+      : null;
+  };
   // People who only reach a `link` artifact through its public link learn the owner's name, not their email.
   const ownerInfo = owner
     ? isOwner || sharedViewer
@@ -182,18 +204,12 @@ export async function getArtifactDetail(ctx: AppContext, principal: Principal | 
     canSeeHistory: isOwner || sharedViewer,
     shares,
     access: shares ? describeAccess(artifact.visibility, shares) : null,
-    file: file
-      ? {
-          ...file,
-          previewKind: previewKind(file.path),
-          language: codeLanguage(file.path),
-          maybeText: maybeText(file.path),
-        }
-      : null,
+    file: fileOf(artifact.latestVersion),
     versions: history.map((row) => ({
       ...row,
       createdAt: row.createdAt.toISOString(),
       versionUrl: artifactLinks(ctx, artifact.id, row.number).versionUrl,
+      file: artifact.kind === 'file' ? fileOf(row.number) : null,
     })),
   };
 }

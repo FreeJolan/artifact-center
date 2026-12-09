@@ -1,6 +1,6 @@
 // The web app shell: session state, the header and the router. Pages import from here; app.js starts it.
 import { applyLanguage, locale, setLanguage, t } from './i18n.js';
-import { api, avatar, clear, h, icon, navigate, routeLink, showError } from './lib.js';
+import { api, avatar, clear, h, icon, NAVIGATE, navigate, routeLink, showError } from './lib.js';
 
 export const state = { me: null, config: null };
 
@@ -156,7 +156,12 @@ const ROUTES = [
   [/^\/admin$/, () => import('./pages/admin.js').then((m) => m.adminPage())],
 ];
 
+/** The page last rendered, as path and query. Changes of the fragment alone stay on the page. */
+let routed = null;
+
 async function route() {
+  routed = location.pathname + location.search;
+  window.dispatchEvent(new Event('artc:leave'));
   const path = location.pathname.replace(/\/+$/, '') || '/';
   for (const [pattern, load] of ROUTES) {
     const match = pattern.exec(path);
@@ -187,7 +192,11 @@ export async function start() {
     state.me = { user: null };
     state.config = { signIn: {}, contentDomain: '' };
   }
-  window.addEventListener('popstate', () => route().catch(showError));
+  window.addEventListener('popstate', (event) => {
+    // A fragment link (for example in a Markdown preview) changes only the hash: not a new page.
+    if (event.state !== NAVIGATE && location.pathname + location.search === routed) return;
+    route().catch(showError);
+  });
   window.addEventListener('artc:language', () => route().catch(showError));
   await route();
 }

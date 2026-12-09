@@ -48,7 +48,7 @@ export async function openArtifact(ctx: AppContext, c: Context<Env>, mode: 'open
           ? {
               label: { en: 'Open in new tab', zh: '新标签页打开' },
               href: `${ctx.config.appUrl}/open/${encodeURIComponent(id)}?path=${encodeURIComponent(path)}${version ? `&v=${version}` : ''}`,
-              top: true,
+              newTab: true,
             }
           : undefined,
       ),
@@ -68,7 +68,7 @@ export async function openArtifact(ctx: AppContext, c: Context<Env>, mode: 'open
           en: 'This artifact is private. Sign in to see whether it was shared with you.',
           zh: '这是一个私密产物。登录后查看它是否分享给了你。',
         },
-        { label: { en: 'Sign in', zh: '登录' }, href: `/login?next=${encodeURIComponent(`/v/${id}`)}`, top: true },
+        { label: { en: 'Sign in', zh: '登录' }, href: `/login?next=${encodeURIComponent(`/v/${id}`)}`, newTab: true },
       ),
     );
   }
@@ -82,7 +82,7 @@ export async function openArtifact(ctx: AppContext, c: Context<Env>, mode: 'open
         locale,
         { en: 'Deleted', zh: '已删除' },
         { en: 'You deleted this artifact. Restore it to open it again.', zh: '你删除了这个产物。恢复后才能再次打开。' },
-        { label: { en: 'Manage', zh: '管理' }, href: `${ctx.config.appUrl}/#${id}`, top: true },
+        { label: { en: 'Manage', zh: '管理' }, href: `${ctx.config.appUrl}/#${id}`, newTab: mode === 'embed' },
       ),
     );
   }

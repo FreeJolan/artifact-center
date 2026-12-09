@@ -50,16 +50,22 @@
     (event) => {
       if (!connected || event.defaultPrevented || event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
-      if (!link || link.hasAttribute('download')) return;
+      // HTML and SVG links; an SVG link's `href` is an object, so read the attribute.
+      const link = event.target instanceof Element ? event.target.closest('a') : null;
+      const href = link?.getAttribute('href') ?? link?.getAttribute('xlink:href');
+      if (!link || href == null || link.hasAttribute('download')) return;
       let url;
       try {
-        url = new URL(link.href, location.href);
+        url = new URL(href, document.baseURI);
       } catch {
         return;
       }
       if (!/^https?:$/.test(url.protocol)) return;
-      const target = (link.getAttribute('target') || '').toLowerCase();
+      const target = (
+        link.getAttribute('target') ||
+        document.querySelector('base[target]')?.getAttribute('target') ||
+        ''
+      ).toLowerCase();
       if (url.origin !== location.origin || target === '_top' || target === '_parent') {
         event.preventDefault();
         window.open(url.href, '_blank', 'noopener,noreferrer');

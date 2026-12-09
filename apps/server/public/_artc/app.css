@@ -1218,6 +1218,8 @@ pre {
   padding: 24px clamp(16px, 4vw, 40px);
   line-height: 1.7;
   overflow-wrap: anywhere;
+  /* Rendered file content stays inside this box, even if something in it were positioned. */
+  contain: paint;
 }
 .markdown > * + * {
   margin-top: 0.8em;

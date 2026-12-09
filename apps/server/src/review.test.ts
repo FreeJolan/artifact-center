@@ -254,3 +254,36 @@ describe('roles and personal data', () => {
     expect(clientIp(new Headers({ 'x-real-ip': '198.51.100.2' }), true)).toBe('198.51.100.2');
   });
 });
+
+// Review of the web app (viewer and previews).
+describe('viewer support', () => {
+  it('opens the buttons of /embed pages in a new tab, which the viewer’s sandbox allows', async () => {
+    const { body } = await publish(h, token, site);
+    const blocked = await (await h.fetch(`${APP}/embed/${body.artifactId}?cookies=blocked&path=%2F`)).text();
+    const signedOut = await (await h.fetch(`${APP}/embed/${body.artifactId}?path=%2F`)).text();
+    for (const page of [blocked, signedOut]) {
+      expect(page).toContain('target="_blank" rel="noopener"');
+      expect(page).not.toContain('_top');
+    }
+  });
+
+  it('serves a single file as a download when asked, even a kind browsers show', async () => {
+    const { body } = await publish(h, token, { 'doc.pdf': '%PDF-1.4\n%%EOF\n' }, { kind: 'file', visibility: 'link' });
+    // The viewer links to the root, which leads to the file and keeps the query.
+    const root = await h.fetch(contentUrl(body.artifactId, '/?download=1'), { headers: navigate });
+    expect(root.headers.get('location')).toBe('/doc.pdf?download=1');
+    const shown = await h.fetch(contentUrl(body.artifactId, '/doc.pdf'), { headers: navigate });
+    expect(shown.status).toBe(200);
+    expect(shown.headers.get('content-disposition')).toBeNull();
+    const downloaded = await h.fetch(contentUrl(body.artifactId, '/doc.pdf?download=1'), { headers: navigate });
+    expect(downloaded.status).toBe(200);
+    expect(downloaded.headers.get('content-disposition')).toMatch(/^attachment;.*doc\.pdf/);
+  });
+
+  it('ignores the download switch on sites, where the query belongs to the page', async () => {
+    const { body } = await publish(h, token, site, { visibility: 'link' });
+    const page = await h.fetch(contentUrl(body.artifactId, '/?download=1'), { headers: navigate });
+    expect(page.headers.get('content-disposition')).toBeNull();
+    expect(page.headers.get('content-type')).toMatch(/^text\/html/);
+  });
+});

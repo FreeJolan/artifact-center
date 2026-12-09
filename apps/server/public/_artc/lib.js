@@ -220,9 +220,12 @@ export function formatDateTime(iso) {
   return new Date(iso).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' });
 }
 
+/** Marks the popstate event that navigate() sends, so the app renders even when only the fragment changed. */
+export const NAVIGATE = 'artc:navigate';
+
 export function navigate(path) {
   history.pushState(null, '', path);
-  window.dispatchEvent(new PopStateEvent('popstate'));
+  window.dispatchEvent(new PopStateEvent('popstate', { state: NAVIGATE }));
 }
 
 /** Makes plain links navigate inside the app without a reload. */
