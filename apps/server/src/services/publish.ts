@@ -514,6 +514,30 @@ async function loadUpload(ctx: AppContext, principal: Principal, uploadId: strin
   return upload;
 }
 
+/**
+ * Gives up an upload that cannot complete (a refused file, a full quota, a conflict): its reserved bytes and its place
+ * among the open uploads are freed at once, and the objects it wrote that no blob uses are deleted. A completed upload
+ * is left alone.
+ */
+export async function abandonUpload(ctx: AppContext, principal: Principal, uploadId: string) {
+  const upload = await loadUpload(ctx, principal, uploadId);
+  const [removed] = await ctx.db
+    .delete(uploads)
+    .where(and(eq(uploads.id, upload.id), eq(uploads.status, 'open')))
+    .returning();
+  if (!removed) return { ok: true as const, abandoned: false };
+  const store = await bucketStore(ctx, removed.bucketId);
+  for (const target of Object.values(removed.pending)) {
+    const [registered] = await ctx.db
+      .select({ key: blobs.storageKey })
+      .from(blobs)
+      .where(and(eq(blobs.bucketId, removed.bucketId), eq(blobs.storageKey, target.key)))
+      .limit(1);
+    if (!registered) await store.delete(target.key).catch(() => {});
+  }
+  return { ok: true as const, abandoned: true };
+}
+
 /** Receives one blob for stores that cannot take direct uploads (the local disk). */
 export async function putBlob(
   ctx: AppContext,
@@ -689,7 +713,14 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       const rows = await tx
         .selectDistinct({ sha256: versionFiles.sha256 })
         .from(versionFiles)
-        .where(and(eq(versionFiles.artifactId, artifact.id), inArray(versionFiles.sha256, [...distinct.keys()])));
+        .where(
+          and(
+            eq(versionFiles.artifactId, artifact.id),
+            // Content counts once per bucket: a copy in another bucket is stored (and charged) again.
+            eq(versionFiles.bucketId, upload.bucketId),
+            inArray(versionFiles.sha256, [...distinct.keys()]),
+          ),
+        );
       known = new Set(rows.map((row) => row.sha256));
     }
     const addedBytes = [...distinct].filter(([sha]) => !known.has(sha)).reduce((total, [, size]) => total + size, 0);

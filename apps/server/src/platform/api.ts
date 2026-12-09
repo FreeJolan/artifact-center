@@ -52,7 +52,15 @@ import {
   replyAndNotify,
   updateComment,
 } from '../services/comments';
-import { addDomain, checkDomain, isAllowedDomain, listDomains, removeDomain } from '../services/domains';
+import {
+  addDomain,
+  adminRemoveDomain,
+  checkDomain,
+  isAllowedDomain,
+  listDomains,
+  maintainDomains,
+  removeDomain,
+} from '../services/domains';
 import { createLink, deleteOldLinks, listLinks, revokeLink } from '../services/links';
 import {
   getSettings,
@@ -68,7 +76,7 @@ import {
   updateSettings,
 } from '../services/notifications';
 import { preview } from '../services/preview';
-import { completeUpload, createUpload, hashToken, putBlob } from '../services/publish';
+import { abandonUpload, completeUpload, createUpload, hashToken, putBlob } from '../services/publish';
 import { getInstanceSettings, setInstanceSettings, setOverride, storageOf } from '../services/quotas';
 import { reclaimStorage } from '../services/reclaim';
 import { instanceStats } from '../services/stats';
@@ -284,6 +292,11 @@ export function createApi(ctx: AppContext) {
     return c.json(await createUpload(ctx, principal, await readJson(c)));
   });
 
+  api.delete('/uploads/:id', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await abandonUpload(ctx, principal, c.req.param('id')));
+  });
+
   api.put('/uploads/:id/blobs/:sha256', async (c) => {
     const principal = await requirePrincipal(ctx, c);
     await putBlob(ctx, principal, c.req.param('id'), c.req.param('sha256'), c.req.raw.body);
@@ -377,15 +390,15 @@ export function createApi(ctx: AppContext) {
     return c.json(await addDomain(ctx, principal, c.req.param('id'), (await readJson(c)).domain));
   });
 
-  api.post('/domains/:domain/check', async (c) => {
+  api.post('/artifacts/:id/domains/:domain/check', async (c) => {
     const principal = await requirePrincipal(ctx, c);
     webOnly(principal);
-    return c.json(await checkDomain(ctx, principal, c.req.param('domain')));
+    return c.json(await checkDomain(ctx, principal, c.req.param('id'), c.req.param('domain')));
   });
 
-  api.delete('/domains/:domain', async (c) => {
+  api.delete('/artifacts/:id/domains/:domain', async (c) => {
     const principal = await requirePrincipal(ctx, c);
-    return c.json(await removeDomain(ctx, principal, c.req.param('domain')));
+    return c.json(await removeDomain(ctx, principal, c.req.param('id'), c.req.param('domain')));
   });
 
   // For reverse proxies that issue certificates on demand (Caddy: on_demand_tls { ask … }).
@@ -882,6 +895,8 @@ export function createApi(ctx: AppContext) {
     return c.json({ ok: true, settings: await setInstanceSettings(ctx, principal.user.id, await readJson(c)) });
   });
 
+  admin.delete('/domains/:domain', async (c) => c.json(await adminRemoveDomain(ctx, c.req.param('domain'))));
+
   admin.get('/stats', async (c) => {
     return c.json(await instanceStats(ctx, c.req.query('fresh') === '1'));
   });
@@ -1091,6 +1106,7 @@ export async function runHourlyCleanup(ctx: AppContext) {
   const views = await pruneAccessLog(ctx, started + 150_000);
   const cleanup = await runCleanupPolicies(ctx, started + 200_000);
   const reclaimed = await reclaimStorage(ctx, started + 260_000);
+  const domains = await maintainDomains(ctx);
   return {
     uploads: removedUploads,
     objects,
@@ -1101,6 +1117,7 @@ export async function runHourlyCleanup(ctx: AppContext) {
     views,
     cleanup,
     reclaimed,
+    domains,
   };
 }
 

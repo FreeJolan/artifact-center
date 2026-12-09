@@ -195,12 +195,18 @@ export async function deploy(server: string, args: ParsedArgs, log: Log): Promis
     const bySha = new Map(collected.files.map((file) => [file.sha256, file]));
     const total = items.reduce((sum, item) => sum + Number(item.size), 0);
     if (items.length > 0) log(`Uploading ${items.length} file(s), ${(total / 1024 / 1024).toFixed(1)} MiB…`);
-    await runPool(items, 3, async (item) => {
-      const file = bySha.get(String(item.sha256));
-      if (!file) throw new CliError('UPLOAD_FAILED', 'The server asked for a file this upload does not contain.');
-      await putBlob(item, await fs.readFile(file.absolute), auth);
-    });
-    result = await authed<Json>(server, auth, 'POST', `/api/v1/uploads/${plan.uploadId}/complete`);
+    try {
+      await runPool(items, 3, async (item) => {
+        const file = bySha.get(String(item.sha256));
+        if (!file) throw new CliError('UPLOAD_FAILED', 'The server asked for a file this upload does not contain.');
+        await putBlob(item, await fs.readFile(file.absolute), auth);
+      });
+      result = await authed<Json>(server, auth, 'POST', `/api/v1/uploads/${plan.uploadId}/complete`);
+    } catch (error) {
+      // Free what the upload reserved on the server (a completed upload is left alone), then report the failure.
+      await authed(server, auth, 'DELETE', `/api/v1/uploads/${plan.uploadId}`).catch(() => {});
+      throw error;
+    }
   }
   return { ...result, warnings: [...(result.warnings ?? []), ...warnings] };
 }

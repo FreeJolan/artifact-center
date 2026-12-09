@@ -18,6 +18,11 @@ People who manage a public artifact (open to anyone with the link) can give it a
 
 Making the artifact private, deleting it, or disconnecting the domain stops it within a minute.
 
+- **Claims:** anyone who manages a public artifact can claim a domain, but a claim serves nothing until its DNS records check out. Several artifacts can claim the same domain; the one whose records check out wins, and the others are removed. Claims that never check out are removed after a week.
+- **Re-checks:** active domains are checked again once a day. A failed check is shown in the artifact's details; after two failed checks in a row the domain stops being served.
+- **Administrators** can remove a domain and every claim on it with `DELETE /api/v1/admin/domains/<domain>`.
+- **On Vercel**, a domain that Vercel cannot verify, or that another project uses, stays waiting, with Vercel's reason shown.
+
 ## Certificates with Docker
 
 Your reverse proxy issues certificates on demand, and asks Artifact Center which domains are allowed. With [Caddy](https://caddyserver.com):
