@@ -7,6 +7,7 @@ import {
   parseRange,
   previewKind,
   resolvePath,
+  sameOriginPath,
   signContentToken,
   verifyContentToken,
 } from '@artifact-center/core';
@@ -62,7 +63,8 @@ async function versionFilesOf(
   const rows = await ctx.db
     .select({
       path: versionFiles.path,
-      size: versionFiles.size,
+      // The verified size of the stored bytes, never the size a manifest declared.
+      size: blobs.size,
       sha256: versionFiles.sha256,
       contentType: versionFiles.contentType,
       storageKey: blobs.storageKey,
@@ -170,11 +172,6 @@ function cookieHeader(value: string, maxAge: number): string {
   return `${CONTENT_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=${maxAge}`;
 }
 
-function safeNext(value: string | undefined): string {
-  if (!value?.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return '/';
-  return value;
-}
-
 export function createGateway(ctx: AppContext) {
   const app = new Hono();
   const { config } = ctx;
@@ -211,7 +208,14 @@ export function createGateway(ctx: AppContext) {
         );
       }
       const artifact = await loadArtifact(ctx, row.artifactId);
-      if (!artifact) return NOT_FOUND();
+      // Access narrowed (a share removed, visibility made private) after the token was issued: start over.
+      if (!artifact || artifact.deletedAt || artifact.blockedAt || artifact.accessEpoch !== row.accessEpoch) {
+        return errorPage(
+          403,
+          { en: 'Link expired', zh: '链接已失效' },
+          { en: 'Access to this artifact changed. Open it again.', zh: '这个产物的访问权限有变化，请重新打开。' },
+        );
+      }
       const value = signContentToken(
         {
           a: row.artifactId,
@@ -222,14 +226,14 @@ export function createGateway(ctx: AppContext) {
         },
         config.contentTokenSecret,
       );
-      return redirect(`/_artc/check?mode=${mode}&next=${encodeURIComponent(safeNext(row.path))}`, {
+      return redirect(`/_artc/check?mode=${mode}&next=${encodeURIComponent(sameOriginPath(row.path))}`, {
         'Set-Cookie': cookieHeader(value, config.contentCookieTtl),
       });
     }
 
     // After setting the cookie: did the browser keep it? Partitioned cookies may be refused in some browsers.
     if (url.pathname === '/_artc/check') {
-      const next = safeNext(url.searchParams.get('next') ?? undefined);
+      const next = sameOriginPath(url.searchParams.get('next'));
       if (getCookie(c, CONTENT_COOKIE)) return redirect(next);
       const query = new URLSearchParams({ path: next, cookies: 'blocked' });
       if (target.version !== null) query.set('v', String(target.version));

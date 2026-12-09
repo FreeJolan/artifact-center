@@ -8,7 +8,7 @@ import {
   versions,
 } from '@artifact-center/db';
 import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
-import type { Principal } from '../auth/principal';
+import { type Principal, requirePublisher } from '../auth/principal';
 import type { AppContext } from '../context';
 import {
   type ArtifactRow,
@@ -158,9 +158,17 @@ export async function getArtifactDetail(ctx: AppContext, principal: Principal | 
           .where(and(eq(versionFiles.artifactId, artifact.id), eq(versionFiles.version, artifact.latestVersion)))
           .limit(1)
       : [];
+  // People who only reach a `link` artifact through its public link learn the owner's name, not their email.
+  const ownerInfo = owner
+    ? isOwner || sharedViewer
+      ? { id: owner.id, name: owner.name, email: owner.email }
+      : principal
+        ? { id: owner.id, name: owner.name, email: '' }
+        : null
+    : null;
   return {
-    ...summary(ctx, artifact, owner ? { id: owner.id, name: owner.name, email: owner.email } : null),
-    ownerImage: owner?.image ?? null,
+    ...summary(ctx, artifact, ownerInfo),
+    ownerImage: ownerInfo ? (owner?.image ?? null) : null,
     routing: artifact.routing,
     isOwner,
     canSeeHistory: isOwner || sharedViewer,
@@ -195,6 +203,7 @@ export async function updateArtifact(ctx: AppContext, principal: Principal, id: 
   if (body.visibility !== undefined && body.visibility !== artifact.visibility) {
     if (body.visibility === 'link') {
       if (principal.via !== 'web') throw accessExpandForbidden();
+      requirePublisher(principal);
       patch.visibility = 'link';
     } else if (body.visibility === 'private') {
       patch.visibility = 'private';
@@ -240,6 +249,7 @@ export async function updateShares(ctx: AppContext, principal: Principal, id: st
   const add = parse(body.add, 'add');
   const remove = parse(body.remove, 'remove');
   if (add.length > 0 && principal.via !== 'web') throw accessExpandForbidden();
+  if (add.length > 0) requirePublisher(principal);
   const current = await listShares(ctx, artifact.id);
   if (current.length + add.filter((email) => !current.includes(email)).length > 50) {
     throw new AppError(400, 'INVALID_SHARES', { en: 'Share with at most 50 people.', zh: '最多分享给 50 个人。' });

@@ -23,7 +23,9 @@ export interface Config {
         bucket: string;
         accessKeyId: string;
         secretAccessKey: string;
-        publicOrigin: string | null;
+        forcePathStyle: boolean;
+        /** Origin of presigned URLs, allowed in the platform CSP for redirected media. */
+        publicOrigin: string;
       }
     | { kind: 'local'; directory: string };
   github: OAuthClient | null;
@@ -121,14 +123,29 @@ export function loadConfig(env: Env = process.env): Config {
   let storage: Config['storage'] = { kind: 'local', directory: '' };
   const storageKind = env.STORAGE?.trim();
   if (storageKind === 's3') {
+    const bucket = required('S3_BUCKET');
+    const region = env.S3_REGION?.trim() || 'auto';
+    const endpoint = env.S3_ENDPOINT?.trim() || undefined;
+    const forcePathStyle = env.S3_FORCE_PATH_STYLE === 'true';
+    let publicOrigin = `https://${bucket}.s3.${region}.amazonaws.com`;
+    if (endpoint) {
+      try {
+        const url = new URL(endpoint);
+        // Presigned URLs use virtual-hosted style (bucket as a subdomain) unless path style is forced.
+        publicOrigin = forcePathStyle ? url.origin : `${url.protocol}//${bucket}.${url.host}`;
+      } catch {
+        problems.push('S3_ENDPOINT is not a valid URL.');
+      }
+    }
     storage = {
       kind: 's3',
-      endpoint: env.S3_ENDPOINT?.trim() || undefined,
-      region: env.S3_REGION?.trim() || 'auto',
-      bucket: required('S3_BUCKET'),
+      endpoint,
+      region,
+      bucket,
       accessKeyId: required('S3_ACCESS_KEY_ID'),
       secretAccessKey: required('S3_SECRET_ACCESS_KEY'),
-      publicOrigin: env.S3_ENDPOINT ? new URL(env.S3_ENDPOINT).origin : null,
+      forcePathStyle,
+      publicOrigin,
     };
   } else if (storageKind === 'local') {
     storage = { kind: 'local', directory: required('STORAGE_DIR') };

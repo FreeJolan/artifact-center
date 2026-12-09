@@ -89,3 +89,21 @@ export function resolvePath(input: ResolveInput): Resolution {
   if (input.has('404.html')) return { type: 'file', path: '404.html', status: 404 };
   return { type: 'not-found' };
 }
+
+const SAFE_BASE = 'http://same-origin.invalid';
+
+/**
+ * Returns `value` as a path on the current origin (pathname and query), or `/` when it is not one. Browsers strip
+ * tabs and newlines and treat backslashes as slashes, so `/\t/evil.example` would otherwise leave the origin.
+ */
+export function sameOriginPath(value: string | null | undefined): string {
+  if (!value || !value.startsWith('/') || value.length > 2048) return '/';
+  if (/[\u0000- \u007f\\]/.test(value)) return '/';
+  try {
+    const url = new URL(value, SAFE_BASE);
+    if (url.origin !== SAFE_BASE) return '/';
+    return `${url.pathname}${url.search}`;
+  } catch {
+    return '/';
+  }
+}

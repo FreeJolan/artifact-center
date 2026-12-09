@@ -21,8 +21,8 @@ export interface ContextOverrides {
 
 export function createStore(config: Config): BlobStore {
   if (config.storage.kind === 'local') return new LocalBlobStore(config.storage.directory);
-  const { endpoint, region, bucket, accessKeyId, secretAccessKey } = config.storage;
-  return new S3BlobStore({ endpoint, region, bucket, accessKeyId, secretAccessKey });
+  const { endpoint, region, bucket, accessKeyId, secretAccessKey, forcePathStyle } = config.storage;
+  return new S3BlobStore({ endpoint, region, bucket, accessKeyId, secretAccessKey, forcePathStyle });
 }
 
 export function createAppContext(

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { contentOrigin } from '@artifact-center/core';
+import { contentOrigin, sameOriginPath } from '@artifact-center/core';
 import { contentBootstraps, user as userTable } from '@artifact-center/db';
 import { eq } from 'drizzle-orm';
 import type { Context } from 'hono';
@@ -11,11 +11,6 @@ import { canRead, loadArtifact } from '../services/access';
 import { hashToken } from '../services/publish';
 
 const BOOTSTRAP_SECONDS = 60;
-
-function safePath(value: string | undefined): string {
-  if (!value?.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return '/';
-  return value.slice(0, 2048);
-}
 
 function parseVersion(value: string | undefined): number | null {
   if (!value) return null;
@@ -31,7 +26,7 @@ export async function openArtifact(ctx: AppContext, c: Context<Env>, mode: 'open
   const locale = c.get('locale');
   const id = c.req.param('id') ?? '';
   const version = parseVersion(c.req.query('v'));
-  const path = safePath(c.req.query('path'));
+  const path = sameOriginPath(c.req.query('path'));
   const html = (status: number, body: string) =>
     c.html(body, status as 200, {
       'Cache-Control': 'no-store',
@@ -123,6 +118,7 @@ export async function openArtifact(ctx: AppContext, c: Context<Env>, mode: 'open
     version,
     userId: principal.user.id,
     path,
+    accessEpoch: artifact.accessEpoch,
     expiresAt: new Date(ctx.now().getTime() + BOOTSTRAP_SECONDS * 1000),
   });
   const origin = contentOrigin(ctx.config.scheme, ctx.config.filesDomain, artifact.id, version);

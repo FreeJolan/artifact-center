@@ -29,7 +29,7 @@ import {
   versions,
 } from '@artifact-center/db';
 import { blobKey, IntegrityError } from '@artifact-center/storage';
-import { and, eq, inArray, sql, sum } from 'drizzle-orm';
+import { and, count, eq, gt, inArray, isNull, sql, sum } from 'drizzle-orm';
 import type { Principal } from '../auth/principal';
 import { requirePublisher } from '../auth/principal';
 import type { AppContext } from '../context';
@@ -40,6 +40,7 @@ const PRESIGN_SECONDS = 15 * 60;
 const SCAN_FILE_LIMIT = 1 * MiB;
 const SCAN_TOTAL_LIMIT = 16 * MiB;
 const MAX_SHARES = 50;
+const MAX_OPEN_UPLOADS = 20;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export interface PublishWarning {
@@ -141,12 +142,25 @@ export function parseUploadRequest(
   };
 }
 
-async function userUsage(ctx: AppContext, userId: string): Promise<number> {
-  const [row] = await ctx.db
+type Db = AppContext['db'] | Tx;
+
+/**
+ * Storage a user is charged for: what their artifacts store, plus what their open upload sessions may still add
+ * (so many unfinished uploads cannot exceed the quota). `exceptUpload` leaves out the session being completed.
+ */
+async function userUsage(db: Db, userId: string, now: Date, exceptUpload?: string): Promise<number> {
+  const [row] = await db
     .select({ total: sum(artifacts.storageBytes) })
     .from(artifacts)
     .where(eq(artifacts.ownerId, userId));
-  return Number(row?.total ?? 0);
+  const open = await db
+    .select({ id: uploads.id, pending: uploads.pending })
+    .from(uploads)
+    .where(and(eq(uploads.userId, userId), eq(uploads.status, 'open'), gt(uploads.expiresAt, now)));
+  const reserved = open
+    .filter((upload) => upload.id !== exceptUpload)
+    .reduce((total, upload) => total + Object.values(upload.pending).reduce((sum, item) => sum + item.size, 0), 0);
+  return Number(row?.total ?? 0) + reserved;
 }
 
 function quotaError(limit: number): AppError {
@@ -162,10 +176,19 @@ function quotaError(limit: number): AppError {
   );
 }
 
-async function existingShas(ctx: AppContext, shas: string[]): Promise<Set<string>> {
-  if (shas.length === 0) return new Set();
-  const rows = await ctx.db.select({ sha256: blobs.sha256 }).from(blobs).where(inArray(blobs.sha256, shas));
-  return new Set(rows.map((row) => row.sha256));
+/**
+ * Content this user already has on the server: blobs referenced by their own artifacts, with the verified size.
+ * Deduplication is per owner, so nobody can reference (or learn about) another user's content by its hash.
+ */
+async function ownedBlobs(ctx: AppContext, userId: string, shas: string[]): Promise<Map<string, number>> {
+  if (shas.length === 0) return new Map();
+  const rows = await ctx.db
+    .selectDistinct({ sha256: blobs.sha256, size: blobs.size })
+    .from(versionFiles)
+    .innerJoin(artifacts, eq(artifacts.id, versionFiles.artifactId))
+    .innerJoin(blobs, eq(blobs.sha256, versionFiles.sha256))
+    .where(and(eq(artifacts.ownerId, userId), inArray(versionFiles.sha256, shas)));
+  return new Map(rows.map((row) => [row.sha256, row.size]));
 }
 
 async function latestContentHash(ctx: AppContext, artifact: ArtifactRow): Promise<string | null> {
@@ -282,11 +305,30 @@ export async function createUpload(
   }
 
   const distinct = new Map<string, number>();
-  for (const file of request.files) distinct.set(file.sha256, file.size);
-  const have = await existingShas(ctx, [...distinct.keys()]);
+  for (const file of request.files) {
+    const known = distinct.get(file.sha256);
+    if (known !== undefined && known !== file.size) throw sizeMismatch(file.path);
+    distinct.set(file.sha256, file.size);
+  }
+  const have = await ownedBlobs(ctx, principal.user.id, [...distinct.keys()]);
+  for (const file of request.files) {
+    const size = have.get(file.sha256);
+    if (size !== undefined && size !== file.size) throw sizeMismatch(file.path);
+  }
   const missing = [...distinct].filter(([sha]) => !have.has(sha));
 
-  const usage = await userUsage(ctx, principal.user.id);
+  const now = ctx.now();
+  const [openCount] = await ctx.db
+    .select({ count: count() })
+    .from(uploads)
+    .where(and(eq(uploads.userId, principal.user.id), eq(uploads.status, 'open'), gt(uploads.expiresAt, now)));
+  if ((openCount?.count ?? 0) >= MAX_OPEN_UPLOADS) {
+    throw new AppError(429, 'TOO_MANY_UPLOADS', {
+      en: 'Too many unfinished uploads. Finish or wait for them to expire (24 hours), then publish again.',
+      zh: '未完成的上传太多。请完成它们或等它们过期（24 小时）后再发布。',
+    });
+  }
+  const usage = await userUsage(ctx.db, principal.user.id, now);
   const incoming = missing.reduce((total, [, size]) => total + size, 0);
   if (usage + incoming > ctx.config.userStorageLimitBytes) throw quotaError(ctx.config.userStorageLimitBytes);
 
@@ -311,7 +353,7 @@ export async function createUpload(
     );
   }
 
-  const expiresAt = new Date(ctx.now().getTime() + UPLOAD_TTL_MS);
+  const expiresAt = new Date(now.getTime() + UPLOAD_TTL_MS);
   const { artifactId: _artifactId, force: _force, ...stored } = request;
   await ctx.db.insert(uploads).values({
     id: uploadId,
@@ -356,6 +398,15 @@ async function applyMetadata(
     .where(eq(artifacts.id, artifact.id))
     .returning();
   return updated ?? artifact;
+}
+
+function sizeMismatch(path: string): AppError {
+  return new AppError(
+    400,
+    'SIZE_MISMATCH',
+    { en: `The size given for ${path} does not match its content.`, zh: `${path} 的大小和它的内容不符。` },
+    { path },
+  );
 }
 
 function uploadNotFound(): AppError {
@@ -406,16 +457,29 @@ async function readText(ctx: AppContext, key: string): Promise<string> {
   return Buffer.from(await new Response(object.body).arrayBuffer()).toString('utf8');
 }
 
-async function scanForSecrets(ctx: AppContext, files: ManifestFile[], pending: UploadPending): Promise<void> {
+/**
+ * Scans text files that were never scanned: new uploads, and existing blobs first published with --allow-secrets.
+ * Returns the hashes that were actually scanned (only those may be marked as scanned).
+ */
+async function scanForSecrets(ctx: AppContext, files: ManifestFile[], pending: UploadPending): Promise<Set<string>> {
+  const existing = files.filter((file) => !pending[file.sha256]).map((file) => file.sha256);
+  const unscanned = new Map<string, string>();
+  if (existing.length > 0) {
+    const rows = await ctx.db
+      .select({ sha256: blobs.sha256, storageKey: blobs.storageKey })
+      .from(blobs)
+      .where(and(inArray(blobs.sha256, existing), eq(blobs.scanned, false)));
+    for (const row of rows) unscanned.set(row.sha256, row.storageKey);
+  }
   let budget = SCAN_TOTAL_LIMIT;
   const scanned = new Set<string>();
   for (const file of files) {
-    const target = pending[file.sha256];
-    if (!target || scanned.has(file.sha256) || !isTextLike(file.path) || file.size > SCAN_FILE_LIMIT) continue;
+    const key = pending[file.sha256]?.key ?? unscanned.get(file.sha256);
+    if (!key || scanned.has(file.sha256) || !isTextLike(file.path) || file.size > SCAN_FILE_LIMIT) continue;
     if (file.size > budget) break;
     budget -= file.size;
     scanned.add(file.sha256);
-    const found = detectSecret(await readText(ctx, target.key));
+    const found = detectSecret(await readText(ctx, key));
     if (found) {
       throw new AppError(
         400,
@@ -428,10 +492,38 @@ async function scanForSecrets(ctx: AppContext, files: ManifestFile[], pending: U
       );
     }
   }
+  return scanned;
 }
 
 function base64Sha(hex: string): string {
   return Buffer.from(hex, 'hex').toString('base64');
+}
+
+async function verifyStored(ctx: AppContext, key: string, size: number, sha256: string): Promise<boolean> {
+  const head = await ctx.store.head(key);
+  if (!head || head.size !== size) return false;
+  if (head.checksumSha256) return head.checksumSha256 === base64Sha(sha256);
+  // The local store verifies while writing; for any other store without checksums, read the bytes back.
+  if (ctx.store.kind === 'local') return true;
+  const object = await ctx.store.get(key);
+  if (!object) return false;
+  const hash = createHash('sha256');
+  for await (const chunk of object.body as unknown as AsyncIterable<Uint8Array>) hash.update(chunk);
+  return hash.digest('hex') === sha256;
+}
+
+/** Copies uploaded by this session that lost to an existing blob with the same content are not referenced; delete them. */
+async function removeRedundantCopies(ctx: AppContext, pending: UploadPending): Promise<void> {
+  const shas = Object.keys(pending);
+  if (shas.length === 0) return;
+  const rows = await ctx.db
+    .select({ sha256: blobs.sha256, storageKey: blobs.storageKey })
+    .from(blobs)
+    .where(inArray(blobs.sha256, shas));
+  for (const row of rows) {
+    const ours = pending[row.sha256]?.key;
+    if (ours && ours !== row.storageKey) await ctx.store.delete(ours).catch(() => {});
+  }
 }
 
 export async function completeUpload(ctx: AppContext, principal: Principal, uploadId: string): Promise<PublishResult> {
@@ -441,13 +533,10 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
   requirePublisher(principal);
   const request = upload.request;
 
-  // Every blob must be in storage and match its hash.
+  // Every blob must be in storage and match its hash. When the store does not report a checksum, hash the bytes.
   const missing: string[] = [];
   for (const [sha256, target] of Object.entries(upload.pending)) {
-    const head = await ctx.store.head(target.key);
-    if (!head || head.size !== target.size || (head.checksumSha256 && head.checksumSha256 !== base64Sha(sha256))) {
-      missing.push(sha256);
-    }
+    if (!(await verifyStored(ctx, target.key, target.size, sha256))) missing.push(sha256);
   }
   if (missing.length > 0) {
     throw new AppError(
@@ -457,7 +546,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       { missing },
     );
   }
-  if (!request.allowSecrets) await scanForSecrets(ctx, request.files, upload.pending);
+  const scanned = request.allowSecrets ? new Set<string>() : await scanForSecrets(ctx, request.files, upload.pending);
 
   let artifact = upload.artifactId ? await loadOwned(ctx, upload.artifactId, principal.user.id) : null;
 
@@ -472,17 +561,8 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
     known = new Set(rows.map((row) => row.sha256));
   }
   const addedBytes = [...distinct].filter(([sha]) => !known.has(sha)).reduce((total, [, size]) => total + size, 0);
-  const usage = await userUsage(ctx, principal.user.id);
   const limit = ctx.config.userStorageLimitBytes;
-  if (usage + addedBytes > limit) throw quotaError(limit);
   const warnings: PublishWarning[] = [];
-  if (usage + addedBytes >= limit * 0.8) {
-    warnings.push({
-      code: 'STORAGE_ALMOST_FULL',
-      message: `Storage is ${Math.round(((usage + addedBytes) / limit) * 100)}% full. Permanently delete artifacts you no longer need.`,
-    });
-  }
-
   const now = ctx.now();
   const uploadedBytes = Object.values(upload.pending).reduce((total, target) => total + target.size, 0);
   const run = ctx.db.transaction(async (tx) => {
@@ -493,11 +573,27 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       .where(and(eq(uploads.id, upload.id), eq(uploads.status, 'open')))
       .returning({ id: uploads.id });
     if (claimed.length === 0) throw new AlreadyCompleted();
+    // One completion per user at a time, so parallel completions cannot both pass the quota check.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${principal.user.id}))`);
+    const usage = await userUsage(tx, principal.user.id, now, upload.id);
+    if (usage + addedBytes > limit) throw quotaError(limit);
+    if (usage + addedBytes >= limit * 0.8) {
+      warnings.push({
+        code: 'STORAGE_ALMOST_FULL',
+        message: `Storage is ${Math.round(((usage + addedBytes) / limit) * 100)}% full. Permanently delete artifacts you no longer need.`,
+      });
+    }
+    if (scanned.size > 0) {
+      await tx
+        .update(blobs)
+        .set({ scanned: true })
+        .where(inArray(blobs.sha256, [...scanned]));
+    }
     const pendingRows = Object.entries(upload.pending).map(([sha256, target]) => ({
       sha256,
       size: target.size,
       storageKey: target.key,
-      scanned: !request.allowSecrets,
+      scanned: scanned.has(sha256),
     }));
     if (pendingRows.length > 0) await tx.insert(blobs).values(pendingRows).onConflictDoNothing();
 
@@ -541,7 +637,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       }
       const title =
         request.explicitTitle && request.title ? normalizeTitle(request.title, artifact.title) : artifact.title;
-      const conditions = [eq(artifacts.id, artifact.id)];
+      const conditions = [eq(artifacts.id, artifact.id), isNull(artifacts.deletedAt), isNull(artifacts.blockedAt)];
       if (upload.baseVersion !== null) conditions.push(eq(artifacts.latestVersion, upload.baseVersion));
       const [updated] = await tx
         .update(artifacts)
@@ -608,7 +704,9 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
   });
 
   try {
-    return await run;
+    const published = await run;
+    await removeRedundantCopies(ctx, upload.pending);
+    return published;
   } catch (error) {
     if (!(error instanceof AlreadyCompleted)) throw error;
     const [done] = await ctx.db.select().from(uploads).where(eq(uploads.id, upload.id)).limit(1);

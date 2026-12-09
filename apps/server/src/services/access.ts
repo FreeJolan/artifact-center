@@ -35,8 +35,10 @@ export async function listShares(ctx: AppContext, artifactId: string): Promise<s
 }
 
 /**
- * Whether a viewer may read a version. Owners and people on the share list can read every version; with a `link`
- * artifact anyone can read the latest version only. Administrators get no extra read access.
+ * Whether a viewer may read a version. Owners and people on the share list can read every version. With a `link`
+ * artifact anyone can read the latest-version host (`version === null`); version hosts, including the one for the
+ * current latest version, stay private, so publishing a new version never leaves an old one readable by strangers.
+ * Administrators get no extra read access.
  */
 export async function canRead(
   ctx: AppContext,
@@ -47,7 +49,7 @@ export async function canRead(
   if (artifact.blockedAt || artifact.deletedAt) return false;
   if (viewer && artifact.ownerId === viewer.id) return true;
   if (viewer && (await isSharedWith(ctx, artifact.id, viewer.email))) return true;
-  return artifact.visibility === 'link' && (version === null || version === artifact.latestVersion);
+  return artifact.visibility === 'link' && version === null;
 }
 
 export function notFound(): AppError {

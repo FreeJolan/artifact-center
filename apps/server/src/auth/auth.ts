@@ -73,8 +73,24 @@ export function createAuth({ config, db, sendEmail }: AuthDeps) {
       useSecureCookies: config.scheme === 'https',
       defaultCookieAttributes: { sameSite: 'lax', httpOnly: true },
     },
-    // API keys are created through /api/v1/tokens, which checks the caller's role first.
-    disabledPaths: ['/api-key/create', '/api-key/update'],
+    // The web app uses /api/v1 for tokens, sessions and its profile, where roles and the caller's kind are checked.
+    // These Better Auth endpoints would bypass those checks, so they are not exposed over HTTP.
+    disabledPaths: [
+      '/api-key/create',
+      '/api-key/update',
+      '/api-key/get',
+      '/api-key/list',
+      '/api-key/delete',
+      '/list-sessions',
+      '/revoke-session',
+      '/revoke-sessions',
+      '/revoke-other-sessions',
+      '/update-user',
+      '/change-email',
+      '/delete-user',
+      '/link-social',
+      '/unlink-account',
+    ],
     databaseHooks: {
       user: {
         create: {

@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { AppError, isArtifactId } from '@artifact-center/core';
 import {
   apikey,
@@ -25,7 +26,7 @@ import {
   requirePrincipal,
   requirePublisher,
 } from '../auth/principal';
-import { normalizeEmail } from '../auth/roles';
+import { normalizeEmail, roleForEmail } from '../auth/roles';
 import type { AppContext } from '../context';
 import { type Env, notFoundError, readJson } from '../lib/http';
 import {
@@ -42,8 +43,20 @@ import { completeUpload, createUpload, hashToken, putBlob } from '../services/pu
 
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 
-function clientIp(headers: Headers): string | null {
-  return headers.get('x-real-ip') ?? headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
+/**
+ * The client address shown on the CLI sign-in confirmation page. On Vercel the platform sets X-Real-IP. Behind a
+ * reverse proxy, the last X-Forwarded-For entry is the one the proxy added; earlier entries come from the client.
+ */
+export function clientIp(headers: Headers, onVercel = Boolean(process.env.VERCEL)): string | null {
+  if (onVercel) return headers.get('x-real-ip');
+  const forwarded = headers.get('x-forwarded-for');
+  return forwarded ? (forwarded.split(',').pop()?.trim() ?? null) : null;
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const left = createHash('sha256').update(a).digest();
+  const right = createHash('sha256').update(b).digest();
+  return timingSafeEqual(left, right);
 }
 
 function webOnly(principal: Principal): void {
@@ -419,7 +432,32 @@ export function createApi(ctx: AppContext) {
   admin.delete('/signup-rules', async (c) => {
     const rule = parseRule(await readJson(c));
     await ctx.db.delete(signupRules).where(and(eq(signupRules.kind, rule.kind), eq(signupRules.value, rule.value)));
-    return c.json({ ok: true });
+    // Apply the change to people already signed in, not only at their next sign-in.
+    const affected = await ctx.db
+      .select({ id: userTable.id, email: userTable.email, role: userTable.role })
+      .from(userTable)
+      .where(
+        and(
+          eq(userTable.roleSource, 'auto'),
+          rule.kind === 'email' ? eq(userTable.email, rule.value) : ilike(userTable.email, `%@${rule.value}`),
+        ),
+      );
+    let changed = 0;
+    for (const person of affected) {
+      const role = await roleForEmail(ctx.db, ctx.config, person.email);
+      if (role === person.role) continue;
+      changed += 1;
+      await ctx.db.transaction(async (tx) => {
+        await tx
+          .update(userTable)
+          .set({ role: role ?? 'viewer' })
+          .where(eq(userTable.id, person.id));
+        // Without publish rights, CI tokens are useless; without any access, sessions end too.
+        if (role !== 'admin' && role !== 'member') await tx.delete(apikey).where(eq(apikey.referenceId, person.id));
+        if (!role) await tx.delete(sessionTable).where(eq(sessionTable.userId, person.id));
+      });
+    }
+    return c.json({ ok: true, changed });
   });
 
   admin.get('/users', async (c) => {
@@ -522,14 +560,19 @@ export function createApi(ctx: AppContext) {
 /** Hourly housekeeping: expired upload sessions (and their unregistered objects), bootstrap tokens, and sign-in records. */
 export async function runHourlyCleanup(ctx: AppContext) {
   const now = ctx.now();
-  const expired = await ctx.db
-    .select({ id: uploads.id, pending: uploads.pending, status: uploads.status })
-    .from(uploads)
-    .where(lt(uploads.expiresAt, now))
-    .limit(500);
+  const started = Date.now();
   let objects = 0;
-  for (const upload of expired) {
-    if (upload.status === 'open') {
+  let removedUploads = 0;
+  // Work in batches until done or until the time budget (well under the function timeout) is used.
+  while (Date.now() - started < 120_000) {
+    const expired = await ctx.db
+      .select({ id: uploads.id, pending: uploads.pending, status: uploads.status })
+      .from(uploads)
+      .where(lt(uploads.expiresAt, now))
+      .limit(500);
+    if (expired.length === 0) break;
+    for (const upload of expired) {
+      if (upload.status !== 'open') continue;
       for (const target of Object.values(upload.pending)) {
         const [registered] = await ctx.db
           .select({ key: blobs.storageKey })
@@ -542,14 +585,14 @@ export async function runHourlyCleanup(ctx: AppContext) {
         }
       }
     }
-  }
-  if (expired.length > 0)
     await ctx.db.delete(uploads).where(
       inArray(
         uploads.id,
         expired.map((upload) => upload.id),
       ),
     );
+    removedUploads += expired.length;
+  }
   const bootstraps = await ctx.db
     .delete(contentBootstraps)
     .where(lt(contentBootstraps.expiresAt, now))
@@ -566,14 +609,14 @@ export async function runHourlyCleanup(ctx: AppContext) {
     .returning({ id: cliLogins.id });
   await ctx.db.delete(deviceCodeTable).where(lt(deviceCodeTable.expiresAt, now));
   await ctx.db.delete(verification).where(lt(verification.expiresAt, now));
-  return { uploads: expired.length, objects, bootstraps: bootstraps.length, cliLogins: logins.length };
+  return { uploads: removedUploads, objects, bootstraps: bootstraps.length, cliLogins: logins.length };
 }
 
 export function cronRoutes(ctx: AppContext) {
   const cron = new Hono<Env>();
   cron.get('/hourly', async (c) => {
     const expected = ctx.config.cronSecret;
-    if (!expected || c.req.header('authorization') !== `Bearer ${expected}`) throw loginRequired();
+    if (!expected || !safeEqual(c.req.header('authorization') ?? '', `Bearer ${expected}`)) throw loginRequired();
     return c.json({ ok: true, ...(await runHourlyCleanup(ctx)) });
   });
   return cron;

@@ -16,6 +16,8 @@ export const FILES = 'localhost:8787';
 
 export interface Harness {
   ctx: AppContext;
+  app: ReturnType<typeof createApp>;
+  appUrl: string;
   emails: EmailMessage[];
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
   advance: (ms: number) => void;
@@ -53,6 +55,8 @@ export async function createHarness(env: Record<string, string> = {}): Promise<H
   const app = createApp(ctx);
   return {
     ctx,
+    app,
+    appUrl: config.appUrl,
     emails,
     fetch: async (url, init) => app.request(url, init),
     advance: (ms) => {

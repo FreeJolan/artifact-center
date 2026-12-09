@@ -110,3 +110,29 @@ describe('resolvePath', () => {
     expect(r('/other.pdf')).toEqual({ type: 'not-found' });
   });
 });
+
+describe('sameOriginPath', () => {
+  it('keeps paths on the same origin', async () => {
+    const { sameOriginPath } = await import('./resolve');
+    expect(sameOriginPath('/docs/a.html?x=1')).toBe('/docs/a.html?x=1');
+    expect(sameOriginPath('/a%20b/')).toBe('/a%20b/');
+  });
+
+  it('refuses anything a browser could resolve to another origin', async () => {
+    const { sameOriginPath } = await import('./resolve');
+    for (const value of [
+      '//evil.example',
+      '/\\evil.example',
+      '/\t/evil.example',
+      '/\n/evil.example',
+      ' /x',
+      'https://evil.example',
+      'x',
+      '',
+      undefined,
+      null,
+    ]) {
+      expect(sameOriginPath(value)).toBe('/');
+    }
+  });
+});

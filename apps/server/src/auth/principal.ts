@@ -1,5 +1,6 @@
 import { AppError } from '@artifact-center/core';
-import type { UserRole } from '@artifact-center/db';
+import { cliLogins, type UserRole } from '@artifact-center/db';
+import { eq } from 'drizzle-orm';
 import type { Context } from 'hono';
 import type { AppContext } from '../context';
 
@@ -33,8 +34,18 @@ export async function getPrincipal(ctx: AppContext, headers: Headers): Promise<P
   const user = result.user as typeof result.user & { role?: string; disabledAt?: Date | null };
   if (user.disabledAt) return null;
   const role = user.role === 'admin' || user.role === 'member' ? user.role : 'viewer';
+  let via = viaOf(headers);
+  if (via === 'web') {
+    // A session created by the CLI sign-in stays a CLI session even if it is ever presented as a cookie.
+    const [cli] = await ctx.db
+      .select({ id: cliLogins.id })
+      .from(cliLogins)
+      .where(eq(cliLogins.sessionId, result.session.id))
+      .limit(1);
+    if (cli) via = 'cli';
+  }
   return {
-    via: viaOf(headers),
+    via,
     sessionId: result.session.id,
     user: { id: user.id, email: user.email.toLowerCase(), name: user.name, image: user.image ?? null, role },
   };

@@ -1,3 +1,4 @@
+import { AppError } from '@artifact-center/core';
 import { Hono } from 'hono';
 import type { AppContext } from '../context';
 import { escapeHtml } from '../gateway/pages';
@@ -14,7 +15,7 @@ const WEB_PATHS = ['/', '/shared', '/settings', '/settings/*', '/admin', '/admin
 export function contentSecurityPolicy(ctx: AppContext): string {
   const { scheme, filesDomain, storage } = ctx.config;
   const content = `${scheme}://*.${filesDomain}`;
-  const storageOrigin = storage.kind === 's3' && storage.publicOrigin ? ` ${storage.publicOrigin}` : '';
+  const storageOrigin = storage.kind === 's3' ? ` ${storage.publicOrigin}` : '';
   return [
     "default-src 'self'",
     "script-src 'self'",
@@ -57,7 +58,7 @@ export function createPlatform(ctx: AppContext) {
   app.use('*', async (c, next) => {
     await next();
     c.header('X-Content-Type-Options', 'nosniff');
-    c.header('Referrer-Policy', 'same-origin');
+    if (!c.res.headers.has('Referrer-Policy')) c.header('Referrer-Policy', 'same-origin');
     c.header('Cross-Origin-Opener-Policy', 'same-origin');
     c.header('X-Frame-Options', c.req.path.startsWith('/embed/') ? 'SAMEORIGIN' : 'DENY');
     if (ctx.config.scheme === 'https') c.header('Strict-Transport-Security', 'max-age=31536000');
@@ -66,7 +67,17 @@ export function createPlatform(ctx: AppContext) {
   app.onError(handleError);
 
   app.get('/healthz', (c) => c.json({ ok: true, version: ctx.version }));
-  app.on(['GET', 'POST'], '/api/auth/*', (c) => ctx.auth.handler(c.req.raw));
+  app.on(['GET', 'POST'], '/api/auth/*', (c) => {
+    // Better Auth's own endpoints are for the browser only. A CLI session token or CI key presented here could
+    // otherwise be exchanged for a web session cookie, which may widen access and create tokens.
+    if (c.req.header('authorization') || c.req.header('x-api-key')) {
+      throw new AppError(403, 'CREDENTIAL_NOT_ALLOWED', {
+        en: 'Sign-in endpoints accept browser sessions only.',
+        zh: '登录接口只接受浏览器会话。',
+      });
+    }
+    return ctx.auth.handler(c.req.raw);
+  });
   app.route('/api/v1', createApi(ctx));
   app.route('/api/cron', cronRoutes(ctx));
   app.get('/open/:id', (c) => openArtifact(ctx, c, 'open'));
