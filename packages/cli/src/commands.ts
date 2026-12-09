@@ -332,6 +332,19 @@ export async function remove(server: string, args: ParsedArgs): Promise<Json> {
   return authed<Json>(server, auth, 'POST', `/api/v1/artifacts/${id}/purge`, { confirm: id });
 }
 
+/** Temporary links of an artifact: list them, or revoke one. Creating them is for the web app (it widens access). */
+export async function links(server: string, args: ParsedArgs): Promise<Json> {
+  const ref = args.positional[1];
+  if (!ref) throw new CliError('INVALID_ARGUMENT', 'Usage: links <link> [--revoke <link id>]');
+  const id = parseArtifactRef(ref);
+  const auth = await requireAuth(server, { startSignIn: false });
+  const revoke = args.options.revoke;
+  if (typeof revoke === 'string') {
+    return authed<Json>(server, auth, 'DELETE', `/api/v1/artifacts/${id}/links/${encodeURIComponent(revoke)}`);
+  }
+  return authed<Json>(server, auth, 'GET', `/api/v1/artifacts/${id}/links`);
+}
+
 export async function restore(server: string, args: ParsedArgs): Promise<Json> {
   const ref = args.positional[1];
   if (!ref) throw new CliError('INVALID_ARGUMENT', 'Usage: restore <link>');

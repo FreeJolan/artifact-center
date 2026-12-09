@@ -1,5 +1,5 @@
 import { CliError, parseArgs } from './args';
-import { deploy, info, list, login, logout, remove, restore, whoami } from './commands';
+import { deploy, info, links, list, login, logout, remove, restore, whoami } from './commands';
 import { resolveServer } from './config';
 import { CLI_VERSION, latestCli } from './http';
 
@@ -27,6 +27,9 @@ Commands:
   info <link>                Details and version history.
   remove <link> [--purge]    Delete (can be restored); --purge deletes permanently.
   restore <link>             Restore a deleted artifact.
+  links <link> [--revoke <id>]
+                             Temporary links that open the artifact without an account: list them, or revoke one.
+                             They are created in the web app.
 
 Global options:
   --server <url>             Artifact Center server (default: ARTIFACT_CENTER_SERVER, then the skill's server.json).
@@ -82,6 +85,9 @@ export async function run(argv: string[]): Promise<{ output: Record<string, unkn
         break;
       case 'restore':
         output = await restore(server, args);
+        break;
+      case 'links':
+        output = await links(server, args);
         break;
       default:
         throw new CliError('INVALID_ARGUMENT', `Unknown command: ${command}. Run --help for the list.`);

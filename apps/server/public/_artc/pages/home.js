@@ -8,6 +8,7 @@ import {
   formatBytes,
   formatDateTime,
   formatTime,
+  formatUntil,
   h,
   icon,
   navigate,
@@ -462,6 +463,134 @@ async function openDetail(id, panel, { onChange, onClose }) {
           ),
     );
 
+    // Temporary links are loaded on their own: they are not part of the artifact.
+    const linksBody = h('div', { class: 'links' }, h('p', { class: 'muted' }, t('loading')));
+    const created = h('div', { class: 'link-created', hidden: true });
+    const loadLinks = async () => {
+      try {
+        const { links } = await api(`/artifacts/${id}/links`);
+        fill(linksBody, linkList(links));
+      } catch (error) {
+        fill(linksBody, null);
+        showError(error);
+      }
+    };
+    const linkList = (links) => {
+      if (links.length === 0) return h('p', { class: 'muted' }, t('detail.linkNone'));
+      return h(
+        'ul',
+        { class: 'link-list' },
+        links.map((link) =>
+          h(
+            'li',
+            { class: `link-item is-${link.status}` },
+            h(
+              'div',
+              { class: 'link-main' },
+              h('span', { class: 'link-label' }, link.label || t('detail.linkNoLabel')),
+              h(
+                'span',
+                { class: 'muted link-meta' },
+                [
+                  link.version ? `v${link.version}` : t('detail.linkLatest'),
+                  link.status === 'active'
+                    ? t('detail.linkExpires', { time: formatUntil(link.expiresAt) })
+                    : t(link.status === 'revoked' ? 'detail.linkRevoked' : 'detail.linkExpired'),
+                  t('detail.linkUses', { count: link.uses }),
+                ].join(' · '),
+              ),
+            ),
+            link.status === 'active'
+              ? h(
+                  'button',
+                  {
+                    class: 'button button-small button-danger-quiet',
+                    type: 'button',
+                    onclick: async () => {
+                      try {
+                        await api(`/artifacts/${id}/links/${link.id}`, { method: 'DELETE' });
+                        toast(t('detail.linkRevokedToast'));
+                        await loadLinks();
+                      } catch (error) {
+                        showError(error);
+                      }
+                    },
+                  },
+                  t('detail.linkRevoke'),
+                )
+              : null,
+          ),
+        ),
+      );
+    };
+    const expiry = h(
+      'select',
+      { class: 'select select-small', 'aria-label': t('detail.linkExpiry') },
+      ['1h', '1d', '7d', '30d'].map((value) =>
+        h('option', { value, selected: value === '7d' }, t(`detail.linkExpiry.${value}`)),
+      ),
+    );
+    const linkVersion = h(
+      'select',
+      { class: 'select select-small', 'aria-label': t('detail.linkVersion') },
+      h('option', { value: '' }, t('detail.linkLatest')),
+      artifact.versions.map((v) => h('option', { value: String(v.number) }, `v${v.number}`)),
+    );
+    const label = h('input', {
+      class: 'input',
+      maxlength: 80,
+      placeholder: t('detail.linkLabel'),
+      'aria-label': t('detail.linkLabel'),
+    });
+    const createLink = async () => {
+      try {
+        const body = { expiresIn: expiry.value, label: label.value.trim() || undefined };
+        if (linkVersion.value) body.version = Number(linkVersion.value);
+        const result = await api(`/artifacts/${id}/links`, { method: 'POST', body });
+        label.value = '';
+        const field = h('input', { class: 'input mono', readonly: true, value: result.url });
+        fill(
+          created,
+          h('p', { class: 'hint' }, t('detail.linkCreated')),
+          h(
+            'div',
+            { class: 'field-row' },
+            field,
+            h(
+              'button',
+              { class: 'button button-small', type: 'button', onclick: () => copyText(result.url) },
+              icon('copy'),
+              t('copy'),
+            ),
+          ),
+        );
+        created.hidden = false;
+        field.select();
+        await loadLinks();
+      } catch (error) {
+        showError(error);
+      }
+    };
+    const linksSection = deleted
+      ? null
+      : h(
+          'div',
+          { class: 'section' },
+          h('h3', { class: 'section-title' }, t('detail.links')),
+          h('p', { class: 'hint' }, t('detail.linksHint')),
+          h(
+            'div',
+            { class: 'field-row link-form' },
+            expiry,
+            linkVersion,
+            label,
+            h('button', { class: 'button button-small', type: 'button', onclick: createLink }, t('detail.linkCreate')),
+          ),
+          created,
+          linksBody,
+        );
+    if (linksSection) loadLinks();
+
     const versions = h(
       'div',
       { class: 'section' },
@@ -592,6 +721,7 @@ async function openDetail(id, panel, { onChange, onClose }) {
       deleted ? null : links,
       visibility,
       shares,
+      linksSection,
       versions,
       danger,
     );

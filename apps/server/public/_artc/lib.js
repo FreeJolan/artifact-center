@@ -216,6 +216,16 @@ export function formatTime(iso) {
   return date.toLocaleDateString(locale(), { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+/** A future moment relative to now ("in 3 days"), or the past one when it has passed. */
+export function formatUntil(iso) {
+  const diff = (new Date(iso).getTime() - Date.now()) / 1000;
+  if (diff <= 0) return formatTime(iso);
+  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });
+  if (diff < 3600) return rtf.format(Math.max(1, Math.round(diff / 60)), 'minute');
+  if (diff < 86400) return rtf.format(Math.round(diff / 3600), 'hour');
+  return rtf.format(Math.round(diff / 86400), 'day');
+}
+
 export function formatDateTime(iso) {
   return new Date(iso).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' });
 }
