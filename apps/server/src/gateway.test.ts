@@ -246,9 +246,9 @@ describe('cron', () => {
   });
 });
 
-describe('server timing', () => {
-  it('reports the time spent in the app, the database and storage', async () => {
-    const h = await createHarness();
+describe('server timing and the file cache', () => {
+  async function pageTiming(env: Record<string, string>, requests: number): Promise<string[]> {
+    const h = await createHarness(env);
     try {
       const token = await cliToken(h, await signIn(h, 'timing@team.example'));
       const { body } = await publish(
@@ -257,14 +257,31 @@ describe('server timing', () => {
         { 'index.html': '<!doctype html><title>T</title>' },
         { visibility: 'link' },
       );
-      const response = await h.fetch(contentUrl(body.artifactId, '/'), { headers: navigate });
-      expect(response.status).toBe(200);
-      const timing = response.headers.get('server-timing') ?? '';
-      expect(timing).toMatch(/^app;dur=\d+\.\d/);
-      expect(timing).toMatch(/storage;dur=\d+\.\d/);
-      expect((await h.fetch(`${h.appUrl}/healthz`)).headers.get('server-timing')).toMatch(/^app;dur=/);
+      const timings: string[] = [];
+      for (let i = 0; i < requests; i += 1) {
+        const response = await h.fetch(contentUrl(body.artifactId, '/'), { headers: navigate });
+        expect(response.status).toBe(200);
+        expect(await response.text()).toContain('<title>T</title>');
+        timings.push(response.headers.get('server-timing') ?? '');
+      }
+      timings.push((await h.fetch(`${h.appUrl}/healthz`)).headers.get('server-timing') ?? '');
+      return timings;
     } finally {
       await h.close();
     }
+  }
+
+  it('reports the time spent in the app, the database and storage', async () => {
+    const [page, health] = await pageTiming({ BLOB_CACHE_MB: '0' }, 1);
+    expect(page).toMatch(/^app;dur=\d+\.\d/);
+    expect(page).toMatch(/db;dur=\d+\.\d/);
+    expect(page).toMatch(/storage;dur=\d+\.\d/);
+    expect(health).toMatch(/^app;dur=/);
+  });
+
+  it('serves small files again from memory', async () => {
+    const [first, second] = await pageTiming({}, 2);
+    expect(second).not.toMatch(/storage;/);
+    expect(first).toMatch(/^app;dur=/);
   });
 });

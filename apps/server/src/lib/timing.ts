@@ -13,6 +13,17 @@ export function recordTiming(name: string, milliseconds: number): void {
   if (timings) timings.set(name, (timings.get(name) ?? 0) + milliseconds);
 }
 
+/**
+ * Captures the request being handled now and returns a function that adds a duration to its `name` timing later,
+ * from any async context (database drivers report from socket events).
+ */
+export function timingFor(name: string): (milliseconds: number) => void {
+  const timings = current.getStore();
+  return (milliseconds) => {
+    if (timings) timings.set(name, (timings.get(name) ?? 0) + milliseconds);
+  };
+}
+
 async function measure<T>(name: string, work: () => Promise<T>): Promise<T> {
   const start = performance.now();
   try {

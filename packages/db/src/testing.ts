@@ -6,7 +6,9 @@ import { createDatabase, type DatabaseHandle, runMigrations } from './client';
  * A fresh, migrated database for one test file. The server is either `TEST_DATABASE_URL` (CI uses a Postgres service
  * container) or the embedded Postgres that `tests/setup/postgres.ts` starts once per test run.
  */
-export async function createTestDatabase(): Promise<DatabaseHandle> {
+export async function createTestDatabase(
+  options: { onQueryStart?: () => (milliseconds: number) => void } = {},
+): Promise<DatabaseHandle> {
   const base = process.env.TEST_DATABASE_URL;
   if (!base) {
     throw new Error('TEST_DATABASE_URL is not set. Run tests through `pnpm test`, which starts Postgres for you.');
@@ -21,7 +23,7 @@ export async function createTestDatabase(): Promise<DatabaseHandle> {
   }
   const url = new URL(base);
   url.pathname = `/${name}`;
-  const handle = createDatabase(url.toString(), { max: 3 });
+  const handle = createDatabase(url.toString(), { max: 3, onQueryStart: options.onQueryStart });
   await runMigrations(handle.db);
   return {
     ...handle,
