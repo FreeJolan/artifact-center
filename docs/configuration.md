@@ -9,7 +9,7 @@ Artifact Center reads its configuration from environment variables once at start
 | `APP_URL` | Origin of the web app and API, e.g. `https://hub.example.com`. No path. Must use https (http only for `localhost`). |
 | `FILES_DOMAIN` | The content domain, e.g. `example-content.com`. Each artifact is served from `<id>.FILES_DOMAIN`. It must be a **separate registrable domain**, not the platform domain or a subdomain of it. See [Why two domains](#why-two-domains). |
 | `DATABASE_URL` | Postgres connection string (Postgres 15 or later). On serverless platforms, use a pooled connection (for Neon, the `-pooler` host). |
-| `AUTH_SECRET` | Random secret (32+ characters) for sessions. |
+| `AUTH_SECRET` | Random secret (32+ characters) for sessions. It also encrypts the keys of [buckets of one's own](own-buckets.md): changing it signs everyone out and makes those buckets unreadable until they are registered again. |
 | `CONTENT_TOKEN_SECRET` | A different random secret (32+ characters) that signs access to private artifacts. |
 | `STORAGE` | `s3` or `local`. |
 | `ADMIN_EMAILS` | Comma-separated administrator emails. They can manage the sign-up allowlist, people, and take artifacts down. |

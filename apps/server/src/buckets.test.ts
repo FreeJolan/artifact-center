@@ -133,8 +133,26 @@ describe('buckets of one’s own', () => {
     expect((await h.fetch(contentUrl(personal.body.artifactId, '/'), { headers: navigate })).status).not.toBe(404);
   });
 
-  it('are removed once empty and unassigned', async () => {
+  it('are removed once empty and unassigned, and not while an upload uses them', async () => {
+    // An upload to the team's bucket is open.
+    const started = await h.fetch(`${h.appUrl}/api/v1/uploads`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cli.mia}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'site',
+        team: 'lab',
+        files: [{ path: 'index.html', size: 5, sha256: sha256('open!') }],
+      }),
+    });
+    const { uploadId } = (await started.json()) as any;
     await call('admin', 'PATCH', '/admin/teams/lab', { bucket: null });
+    expect((await call('admin', 'DELETE', `/admin/buckets/${bucketId}`)).body.error.code).toBe('BUCKET_IN_USE');
+    // Abandoning it frees the bucket.
+    const abandoned = await h.fetch(`${h.appUrl}/api/v1/uploads/${uploadId}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${cli.mia}` },
+    });
+    expect(((await abandoned.json()) as any).abandoned).toBe(true);
     expect((await call('admin', 'DELETE', `/admin/buckets/${bucketId}`)).body.buckets).toEqual([]);
   });
 });

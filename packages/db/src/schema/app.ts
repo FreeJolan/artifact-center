@@ -501,7 +501,7 @@ export const userPreferences = pgTable('user_preferences', {
 export const customDomains = pgTable(
   'custom_domains',
   {
-    domain: text('domain').primaryKey(),
+    domain: text('domain').notNull(),
     artifactId: text('artifact_id')
       .notNull()
       .references(() => artifacts.id, { onDelete: 'cascade' }),
@@ -512,7 +512,12 @@ export const customDomains = pgTable(
     createdBy: text('created_by'),
     createdAt: createdAt(),
   },
-  (t) => [index('custom_domains_artifact_idx').on(t.artifactId)],
+  (t) => [
+    // Anyone may claim a domain for their artifact; only one claim can be active (the one that proved control last).
+    primaryKey({ columns: [t.domain, t.artifactId] }),
+    uniqueIndex('custom_domains_active_idx').on(t.domain).where(sql`${t.status} = 'active'`),
+    index('custom_domains_artifact_idx').on(t.artifactId),
+  ],
 );
 
 /** A storage limit for one person or one team, set by an administrator. */

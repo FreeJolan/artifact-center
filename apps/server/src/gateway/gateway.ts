@@ -275,6 +275,7 @@ export function createGateway(ctx: AppContext) {
       if (getCookie(c, CONTENT_COOKIE)) return redirect(next);
       const query = new URLSearchParams({ path: next, cookies: 'blocked' });
       if (target.version !== null) query.set('v', String(target.version));
+      if (target.lang) query.set('lang', target.lang);
       const page = url.searchParams.get('mode') === 'embed' ? 'embed' : 'open';
       return redirect(`${config.appUrl}/${page}/${target.artifactId}?${query}`);
     }

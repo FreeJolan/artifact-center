@@ -931,7 +931,7 @@ async function openDetail(id, panel, { onChange, onClose }) {
                     {
                       class: 'button button-small',
                       type: 'button',
-                      onclick: act(() => api(`/domains/${domain.domain}/check`, { method: 'POST' })),
+                      onclick: act(() => api(`/artifacts/${id}/domains/${domain.domain}/check`, { method: 'POST' })),
                     },
                     t('domains.check'),
                   ),
@@ -940,7 +940,7 @@ async function openDetail(id, panel, { onChange, onClose }) {
                 {
                   class: 'button button-small button-danger-quiet',
                   type: 'button',
-                  onclick: act(() => api(`/domains/${domain.domain}`, { method: 'DELETE' })),
+                  onclick: act(() => api(`/artifacts/${id}/domains/${domain.domain}`, { method: 'DELETE' })),
                 },
                 t('domains.remove'),
               ),

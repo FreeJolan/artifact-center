@@ -36,6 +36,7 @@ import {
 } from './access';
 import { purgeAt } from './cleanup';
 import { openThreadCounts } from './comments';
+import { releaseDomainsOf } from './domains';
 import { notify } from './notifications';
 import { accessExpandForbidden, insertVersionFiles } from './publish';
 import { teamBySlug, teamNotFound } from './teams';
@@ -539,6 +540,7 @@ export async function purgeArtifact(ctx: AppContext, principal: Principal, id: s
       zh: '彻底删除需要带上 { "confirm": "<产物 ID>" }。',
     });
   }
+  await releaseDomainsOf(ctx, [artifact.id]);
   await ctx.db.transaction(async (tx) => {
     await tx.delete(versionFiles).where(eq(versionFiles.artifactId, artifact.id));
     await tx.delete(artifacts).where(eq(artifacts.id, artifact.id));

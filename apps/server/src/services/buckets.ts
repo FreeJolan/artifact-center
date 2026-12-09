@@ -2,7 +2,7 @@
 // teams. A team's new content is written to its bucket; every blob records its bucket, and is read from there.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { AppError, randomId } from '@artifact-center/core';
-import { blobs, buckets, teams } from '@artifact-center/db';
+import { blobs, buckets, storageDeletions, teams, uploads } from '@artifact-center/db';
 import { type BlobStore, S3BlobStore, type S3Config } from '@artifact-center/storage';
 import { and, count, eq, isNull } from 'drizzle-orm';
 import type { AppContext } from '../context';
@@ -160,16 +160,31 @@ export async function createBucket(ctx: AppContext, userId: string, body: Record
   return listBuckets(ctx);
 }
 
-/** Removes a bucket that holds nothing and is assigned to no team. */
+/**
+ * Removes a bucket that holds nothing, is assigned to no team, and that no open upload or queued deletion still uses
+ * (those would fail, or leave objects behind). Deleted teams let go of it.
+ */
 export async function deleteBucket(ctx: AppContext, id: string) {
   const [stored] = await ctx.db.select({ n: count() }).from(blobs).where(eq(blobs.bucketId, id));
-  const [assigned] = await ctx.db.select({ n: count() }).from(teams).where(eq(teams.bucketId, id));
-  if ((stored?.n ?? 0) > 0 || (assigned?.n ?? 0) > 0) {
+  const [assigned] = await ctx.db
+    .select({ n: count() })
+    .from(teams)
+    .where(and(eq(teams.bucketId, id), isNull(teams.deletedAt)));
+  const [open] = await ctx.db
+    .select({ n: count() })
+    .from(uploads)
+    .where(and(eq(uploads.bucketId, id), eq(uploads.status, 'open')));
+  const [queued] = await ctx.db
+    .select({ n: count() })
+    .from(storageDeletions)
+    .where(and(eq(storageDeletions.bucketId, id), isNull(storageDeletions.deletedAt)));
+  if ((stored?.n ?? 0) + (assigned?.n ?? 0) + (open?.n ?? 0) + (queued?.n ?? 0) > 0) {
     throw new AppError(409, 'BUCKET_IN_USE', {
-      en: 'This bucket still holds content or is assigned to a team.',
-      zh: '这个存储桶里还有内容，或者仍分配给了团队。',
+      en: 'This bucket still holds content, is assigned to a team, or has uploads or deletions in progress.',
+      zh: '这个存储桶里还有内容、仍分配给了团队，或者还有进行中的上传或删除。',
     });
   }
+  await ctx.db.update(teams).set({ bucketId: null }).where(eq(teams.bucketId, id));
   await ctx.db.delete(buckets).where(eq(buckets.id, id));
   stores.get(ctx)?.delete(id);
   return listBuckets(ctx);

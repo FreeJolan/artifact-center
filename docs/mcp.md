@@ -15,7 +15,7 @@ Artifact Center has a built-in [MCP](https://modelcontextprotocol.io) server at 
 
    - **Other clients** that support remote (Streamable HTTP) servers: use the URL `https://<your instance>/mcp` and the header `Authorization: Bearer <token>`.
 
-The server answers each request with JSON and keeps no sessions (no server-sent events).
+The server answers each request with JSON and keeps no sessions (no server-sent events). On Vercel, a request can carry at most 4.5 MB, so publish at most about 3 MB of files at a time over MCP there (files are base64-encoded); use the CLI for more.
 
 ## Tools
 

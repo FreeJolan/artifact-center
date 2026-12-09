@@ -80,6 +80,10 @@ export function createApp(ctx: AppContext) {
   app.all('*', (c) => {
     const host = hostOf(c.req.raw);
     if (isHost(host, ctx.config.appHost)) return platform.fetch(c.req.raw, c.env);
+    // A reverse proxy asks which custom domains may get certificates over its own network (Host: artifact-center:8787).
+    if (ctx.config.customDomains && new URL(c.req.url).pathname === '/api/v1/domains/allowed') {
+      return platform.fetch(c.req.raw, c.env);
+    }
     if (parseContentHost(host, ctx.config.filesDomain)) return gateway.fetch(c.req.raw, c.env);
     // Any other host may be a custom domain of a public artifact (the gateway looks it up).
     if (ctx.config.customDomains) return gateway.fetch(c.req.raw, c.env);

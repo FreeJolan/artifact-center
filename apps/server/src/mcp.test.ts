@@ -106,6 +106,22 @@ describe('the MCP server', () => {
     expect(update).toMatchObject({ isError: true });
     expect(update.content[0]!.text).toContain('ACCESS_EXPAND_FORBIDDEN');
 
+    // A publish that fails leaves no open upload behind, so retries are not blocked.
+    const refused = await call('publish', {
+      files: [{ path: 'notes.txt', text: `key = AKIA${'Q'.repeat(16)}` }],
+    });
+    expect(refused).toMatchObject({ isError: true });
+    expect(refused.content[0]!.text).toContain('SECRET_DETECTED');
+    const open = await h.ctx.db.execute(`SELECT count(*)::int AS n FROM uploads WHERE status = 'open'`);
+    expect((open.rows[0] as { n: number }).n).toBe(0);
+    // Bodies are capped before they are read.
+    const huge = await h.fetch(`${h.appUrl}/mcp`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', pad: 'x'.repeat(29 * 1024 * 1024) }),
+    });
+    expect(huge.status).toBe(413);
+
     expect((await rpc('ping', {}, 'wrong-token')).status).toBe(401);
     expect((await rpc('ping', {}, key, { origin: 'https://evil.example' })).status).toBe(403);
     expect((await h.fetch(`${h.appUrl}/mcp`)).status).toBe(405);

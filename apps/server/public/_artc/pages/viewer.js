@@ -279,7 +279,7 @@ export async function viewerPage(id) {
       },
       onMessage: (data) => comments?.onFrameMessage(data),
     });
-    const origin = contentOrigin(artifact.id, version);
+    const origin = contentOrigin(artifact.id, version, lang);
     await startComments(kind === 'site' ? { frame, origin } : {});
     // The page may have finished its handshake before comments were ready: ask again, so they start.
     if (kind === 'site') frame.contentWindow?.postMessage({ ns: 'artc', type: 'hello' }, origin);

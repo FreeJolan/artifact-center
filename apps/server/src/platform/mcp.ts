@@ -15,12 +15,34 @@ import {
   restoreArtifact,
 } from '../services/artifacts';
 import { listOpenThreads, listThreads, replyAndNotify } from '../services/comments';
-import { completeUpload, createUpload, putBlob } from '../services/publish';
+import { abandonUpload, completeUpload, createUpload, putBlob } from '../services/publish';
 import { storageOf } from '../services/quotas';
 import { viewsOf } from '../services/views';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const MAX_PUBLISH_BYTES = 20 * MiB;
+/** The request body: the files base64-encoded (a third larger), plus the JSON around them. */
+const MAX_BODY_BYTES = 28 * MiB;
+
+/** Reads at most `max` bytes of a body; null when it is larger. */
+async function readCapped(request: Request, max: number): Promise<string | null> {
+  if (Number(request.headers.get('content-length') ?? 0) > max) return null;
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
 const ID_RE = new RegExp(`^${ARTIFACT_ID_PATTERN}$`);
 const LABEL_RE = new RegExp(`^(${ARTIFACT_ID_PATTERN})(?:-[a-z0-9-]+)?$`);
 
@@ -173,12 +195,19 @@ async function publish(ctx: AppContext, principal: Principal, args: Json) {
     shares: args.share,
   })) as unknown as Json;
   if (!plan.uploadId) return plan;
+  const uploadId = String(plan.uploadId);
   const bySha = new Map(files.map((file) => [sha(file.data), file.data]));
-  for (const item of plan.plan as Json[]) {
-    const data = bySha.get(String(item.sha256))!;
-    await putBlob(ctx, principal, String(plan.uploadId), String(item.sha256), new Response(data).body);
+  try {
+    for (const item of plan.plan as Json[]) {
+      const data = bySha.get(String(item.sha256))!;
+      await putBlob(ctx, principal, uploadId, String(item.sha256), new Response(data).body);
+    }
+    return await completeUpload(ctx, principal, uploadId);
+  } catch (error) {
+    // The agent cannot resume an upload: free what it reserved, so retries are not blocked.
+    await abandonUpload(ctx, principal, uploadId).catch(() => {});
+    throw error;
   }
-  return completeUpload(ctx, principal, String(plan.uploadId));
 }
 
 async function callTool(ctx: AppContext, principal: Principal, name: string, args: Json): Promise<unknown> {
@@ -262,9 +291,12 @@ export function mcpRoutes(ctx: AppContext) {
         'WWW-Authenticate': 'Bearer',
       });
     }
+    const text = await readCapped(c.req.raw, MAX_BODY_BYTES);
+    if (text === null)
+      return c.json(rpcError(null, -32600, 'The request is too large (at most 20 MiB of files).'), 413);
     let message: Json;
     try {
-      message = (await c.req.json()) as Json;
+      message = JSON.parse(text) as Json;
     } catch {
       return c.json(rpcError(null, -32700, 'Parse error.'), 400);
     }

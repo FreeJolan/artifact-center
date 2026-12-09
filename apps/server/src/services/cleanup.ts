@@ -4,6 +4,7 @@ import { AppError } from '@artifact-center/core';
 import { artifacts, cleanupPolicies, teamMembers, teams, tempLinks, versionFiles, versions } from '@artifact-center/db';
 import { and, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import type { AppContext } from '../context';
+import { releaseDomainsOf } from './domains';
 import { notify } from './notifications';
 import { getInstanceSettings, type Space } from './quotas';
 
@@ -175,7 +176,7 @@ async function removeVersions(ctx: AppContext, rows: { artifactId: string; numbe
       await tx.delete(versions).where(and(eq(versions.artifactId, artifactId), inArray(versions.number, numbers)));
       await tx.execute(sql`
         UPDATE ${artifacts} SET storage_bytes = COALESCE((
-          SELECT sum(size) FROM (SELECT DISTINCT sha256, size FROM ${versionFiles} WHERE artifact_id = ${artifactId}) d
+          SELECT sum(size) FROM (SELECT DISTINCT bucket_id, sha256, size FROM ${versionFiles} WHERE artifact_id = ${artifactId}) d
         ), 0)
         WHERE ${artifacts.id} = ${artifactId}`);
     });
@@ -266,6 +267,10 @@ export async function runCleanupPolicies(ctx: AppContext, deadline: number) {
     while (Date.now() < deadline) {
       const old = await ctx.db.select({ id: artifacts.id }).from(artifacts).where(expired).limit(200);
       if (old.length === 0) break;
+      await releaseDomainsOf(
+        ctx,
+        old.map((row) => row.id),
+      );
       const gone = await ctx.db.transaction(async (tx) => {
         const deleted = await tx
           .delete(artifacts)
