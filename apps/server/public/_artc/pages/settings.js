@@ -1,0 +1,232 @@
+import { languagePreference, setLanguage, t } from '../i18n.js';
+import { api, copyText, dialog, fill, formatDateTime, formatTime, h, showError, toast } from '../lib.js';
+import { render, setTheme, signInUrl, state, storedTheme } from '../shell.js';
+
+function choice(name, current, options, onChange) {
+  return h(
+    'div',
+    { class: 'segmented', role: 'radiogroup' },
+    options.map(([value, label]) =>
+      h(
+        'label',
+        { class: `segment${current === value ? ' is-active' : ''}` },
+        h('input', { type: 'radio', name, value, checked: current === value, onchange: () => onChange(value) }),
+        label,
+      ),
+    ),
+  );
+}
+
+export async function settingsPage() {
+  if (!state.me?.user) {
+    location.replace(signInUrl());
+    return;
+  }
+  const tokens = h('div', { class: 'section-body' });
+  const sessions = h('div', { class: 'section-body' });
+
+  const appearance = h(
+    'section',
+    { class: 'card' },
+    h('h2', { class: 'card-title' }, t('settings.appearance')),
+    h(
+      'div',
+      { class: 'setting' },
+      h('span', { class: 'label' }, t('settings.language')),
+      choice(
+        'language',
+        languagePreference(),
+        [
+          ['auto', t('settings.followBrowser')],
+          ['en', 'English'],
+          ['zh', '中文'],
+        ],
+        (value) => setLanguage(value),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'setting' },
+      h('span', { class: 'label' }, t('settings.theme')),
+      choice(
+        'theme',
+        storedTheme(),
+        [
+          ['system', t('settings.system')],
+          ['light', t('settings.light')],
+          ['dark', t('settings.dark')],
+        ],
+        (value) => {
+          setTheme(value);
+          settingsPage();
+        },
+      ),
+    ),
+  );
+
+  const createToken = async () => {
+    const name = h('input', { class: 'input', id: 'token-name', maxlength: 60, placeholder: 'GitHub Actions' });
+    const days = h(
+      'select',
+      { class: 'select', id: 'token-days' },
+      [7, 30, 90, 180, 365].map((d) => h('option', { value: d, selected: d === 90 }, t('settings.days', { count: d }))),
+    );
+    const result = await dialog({
+      title: t('settings.tokenNew'),
+      body: [
+        h('label', { class: 'label', for: 'token-name' }, t('settings.tokenName')),
+        name,
+        h('label', { class: 'label', for: 'token-days' }, t('settings.tokenExpiry')),
+        days,
+      ],
+      buttons: [
+        { label: t('cancel'), value: null },
+        {
+          label: t('settings.tokenCreate'),
+          value: () => ({ name: name.value.trim(), expiresInDays: Number(days.value) }),
+          kind: 'primary',
+        },
+      ],
+    });
+    if (!result) return;
+    try {
+      const { token } = await api('/tokens', { method: 'POST', body: result });
+      await dialog({
+        title: t('settings.tokenCreated'),
+        body: [
+          h('p', {}, t('settings.tokenOnce')),
+          h('div', { class: 'command' }, h('code', { class: 'command-text' }, token.key)),
+          h('p', { class: 'hint' }, t('settings.tokenUse')),
+        ],
+        buttons: [{ label: t('copy'), value: null, kind: 'primary' }],
+        onOpen: (_box, footer) => footer.querySelector('button')?.addEventListener('click', () => copyText(token.key)),
+      });
+      await loadTokens();
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const loadTokens = async () => {
+    const { tokens: list } = await api('/tokens');
+    fill(
+      tokens,
+      list.length === 0
+        ? h('p', { class: 'muted' }, t('settings.tokensEmpty'))
+        : h(
+            'ul',
+            { class: 'rows' },
+            list.map((token) =>
+              h(
+                'li',
+                { class: 'item-row' },
+                h(
+                  'span',
+                  { class: 'item-main' },
+                  h('strong', {}, token.name || t('settings.unnamed')),
+                  h('span', { class: 'muted' }, ` ${token.start ?? ''}…`),
+                ),
+                h(
+                  'span',
+                  { class: 'muted' },
+                  token.expiresAt ? t('settings.expires', { date: formatDateTime(token.expiresAt) }) : '',
+                ),
+                h(
+                  'span',
+                  { class: 'muted' },
+                  token.lastRequest
+                    ? t('settings.lastUsed', { time: formatTime(token.lastRequest) })
+                    : t('settings.neverUsed'),
+                ),
+                h(
+                  'button',
+                  {
+                    class: 'button button-small button-danger-quiet',
+                    type: 'button',
+                    onclick: async () => {
+                      try {
+                        await api(`/tokens/${token.id}`, { method: 'DELETE' });
+                        toast(t('settings.revoked'));
+                        await loadTokens();
+                      } catch (error) {
+                        showError(error);
+                      }
+                    },
+                  },
+                  t('settings.revoke'),
+                ),
+              ),
+            ),
+          ),
+      state.me.canPublish
+        ? h('button', { class: 'button button-small', type: 'button', onclick: createToken }, t('settings.tokenNew'))
+        : h('p', { class: 'hint' }, t('settings.tokensViewer')),
+    );
+  };
+
+  const loadSessions = async () => {
+    const { sessions: list } = await api('/sessions');
+    fill(
+      sessions,
+      h(
+        'ul',
+        { class: 'rows' },
+        list.map((session) =>
+          h(
+            'li',
+            { class: 'item-row' },
+            h(
+              'span',
+              { class: 'item-main' },
+              h(
+                'strong',
+                {},
+                session.kind === 'cli' ? t('settings.cliOn', { host: session.hostname }) : t('settings.browser'),
+              ),
+              session.current ? h('span', { class: 'chip chip-quiet' }, t('settings.current')) : null,
+            ),
+            h('span', { class: 'muted' }, t('settings.signedIn', { time: formatTime(session.createdAt) })),
+            session.current
+              ? h('span', {})
+              : h(
+                  'button',
+                  {
+                    class: 'button button-small button-danger-quiet',
+                    type: 'button',
+                    onclick: async () => {
+                      try {
+                        await api(`/sessions/${session.id}`, { method: 'DELETE' });
+                        toast(t('settings.signedOutDevice'));
+                        await loadSessions();
+                      } catch (error) {
+                        showError(error);
+                      }
+                    },
+                  },
+                  t('settings.signOutDevice'),
+                ),
+          ),
+        ),
+      ),
+    );
+  };
+
+  render(
+    'settings',
+    h(
+      'div',
+      { class: 'page-narrow' },
+      h('h1', { class: 'page-title' }, t('nav.settings')),
+      appearance,
+      h(
+        'section',
+        { class: 'card' },
+        h('h2', { class: 'card-title' }, t('settings.tokens')),
+        h('p', { class: 'hint' }, t('settings.tokensHint')),
+        tokens,
+      ),
+      h('section', { class: 'card' }, h('h2', { class: 'card-title' }, t('settings.sessions')), sessions),
+    ),
+  );
+  await Promise.all([loadTokens(), loadSessions()]).catch(showError);
+}

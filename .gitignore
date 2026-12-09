@@ -21,3 +21,6 @@ playwright-report/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Built web vendor bundle
+apps/server/public/_artc/vendor/

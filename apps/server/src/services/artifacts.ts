@@ -1,4 +1,12 @@
-import { AppError, isRoutingMode, normalizeTitle, type RoutingMode } from '@artifact-center/core';
+import {
+  AppError,
+  codeLanguage,
+  isRoutingMode,
+  maybeText,
+  normalizeTitle,
+  previewKind,
+  type RoutingMode,
+} from '@artifact-center/core';
 import {
   artifactShares,
   artifacts,
@@ -174,7 +182,14 @@ export async function getArtifactDetail(ctx: AppContext, principal: Principal | 
     canSeeHistory: isOwner || sharedViewer,
     shares,
     access: shares ? describeAccess(artifact.visibility, shares) : null,
-    file: file ?? null,
+    file: file
+      ? {
+          ...file,
+          previewKind: previewKind(file.path),
+          language: codeLanguage(file.path),
+          maybeText: maybeText(file.path),
+        }
+      : null,
     versions: history.map((row) => ({
       ...row,
       createdAt: row.createdAt.toISOString(),

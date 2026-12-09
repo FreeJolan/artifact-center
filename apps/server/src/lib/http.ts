@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { AppError, isAppError, type Locale, localeFromAcceptLanguage } from '@artifact-center/core';
+import { AppError, isAppError, isLocale, type Locale, localeFromAcceptLanguage } from '@artifact-center/core';
 import type { Context, MiddlewareHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 
@@ -8,7 +8,9 @@ export type Env = { Variables: { requestId: string; locale: Locale } };
 export const requestContext: MiddlewareHandler<Env> = async (c, next) => {
   const requestId = randomBytes(8).toString('hex');
   c.set('requestId', requestId);
-  c.set('locale', localeFromAcceptLanguage(c.req.header('accept-language')));
+  // The web app stores the chosen language in a cookie so that server-rendered pages follow it.
+  const chosen = /(?:^|;\s*)artc_lang=(en|zh)(?:;|$)/.exec(c.req.header('cookie') ?? '')?.[1];
+  c.set('locale', isLocale(chosen) ? chosen : localeFromAcceptLanguage(c.req.header('accept-language')));
   await next();
   c.header('X-Request-Id', requestId);
 };

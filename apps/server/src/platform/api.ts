@@ -39,6 +39,7 @@ import {
   updateArtifact,
   updateShares,
 } from '../services/artifacts';
+import { preview } from '../services/preview';
 import { completeUpload, createUpload, hashToken, putBlob } from '../services/publish';
 
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
@@ -278,6 +279,13 @@ export function createApi(ctx: AppContext) {
   api.get('/artifacts/:id', async (c) => {
     const principal = await getPrincipal(ctx, c.req.raw.headers);
     return c.json({ ok: true, artifact: await getArtifactDetail(ctx, principal, c.req.param('id')) });
+  });
+
+  api.get('/artifacts/:id/preview', async (c) => {
+    const principal = await getPrincipal(ctx, c.req.raw.headers);
+    const v = c.req.query('v');
+    const version = v && /^[1-9][0-9]{0,8}$/.test(v) ? Number(v) : null;
+    return c.json(await preview(ctx, principal, c.req.param('id'), { version, mode: c.req.query('mode') ?? 'text' }));
   });
 
   api.patch('/artifacts/:id', async (c) => {

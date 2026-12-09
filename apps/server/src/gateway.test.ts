@@ -67,7 +67,7 @@ describe('private access', () => {
     const page = await h.fetch(contentUrl(id), { headers: { ...navigate, cookie } });
     expect(page.status).toBe(200);
     const html = await page.text();
-    expect(html).toContain('<head><script src="/_artc/e1.js" async></script><title>T</title>');
+    expect(html).toContain(`<head><script src="/_artc/e1.js" data-app="${APP}" async></script><title>T</title>`);
     expect(page.headers.get('cross-origin-resource-policy')).toBe('same-origin');
     expect(page.headers.get('content-security-policy')).toBe(`frame-ancestors 'self' ${APP}`);
     expect(page.headers.get('cache-control')).toBe('private, no-cache');
@@ -168,7 +168,7 @@ describe('serving', () => {
     const get = (path: string, extra: Record<string, string> = {}) =>
       h.fetch(contentUrl(body.artifactId, path), { headers: { ...navigate, cookie, ...extra } });
     expect((await get('/docs')).headers.get('location')).toBe('/docs/');
-    expect(await (await get('/docs/')).text()).toBe('<script src="/_artc/e1.js" async></script>docs');
+    expect(await (await get('/docs/')).text()).toBe(`<script src="/_artc/e1.js" data-app="${APP}" async></script>docs`);
     const missing = await get('/nope');
     expect(missing.status).toBe(404);
     expect(await missing.text()).toContain('missing');

@@ -24,7 +24,6 @@ import { gatewayPage } from './pages';
 
 export const CONTENT_COOKIE = '__Host-ac_content';
 export const ENTRY_SCRIPT_VERSION = 'e1';
-const ENTRY_SNIPPET = `<script src="/_artc/${ENTRY_SCRIPT_VERSION}.js" async></script>`;
 const STORAGE_REDIRECT_MIN_BYTES = 8 * 1024 * 1024;
 const PRESIGNED_GET_SECONDS = 600;
 const PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()';
@@ -170,6 +169,11 @@ function redirect(location: string, extra: Record<string, string> = {}): Respons
 
 function cookieHeader(value: string, maxAge: number): string {
   return `${CONTENT_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=${maxAge}`;
+}
+
+/** The tag added to HTML pages. The entry script only talks to this platform origin. */
+export function entrySnippet(appUrl: string): string {
+  return `<script src="/_artc/${ENTRY_SCRIPT_VERSION}.js" data-app="${appUrl}" async></script>`;
 }
 
 export function createGateway(ctx: AppContext) {
@@ -406,7 +410,7 @@ async function serveFile(
   if (inject) {
     const object = await ctx.store.get(file.storageKey);
     if (!object) return new Response('Content is missing from storage.', { status: 502, headers: baseHeaders() });
-    const body = request.method === 'HEAD' ? null : injectStream(object.body, ENTRY_SNIPPET);
+    const body = request.method === 'HEAD' ? null : injectStream(object.body, entrySnippet(ctx.config.appUrl));
     if (!body) await object.body.cancel();
     return new Response(body, { status, headers });
   }

@@ -34,7 +34,6 @@ export function contentSecurityPolicy(ctx: AppContext): string {
 }
 
 function webShell(ctx: AppContext, locale: string): string {
-  const v = encodeURIComponent(ctx.version);
   return `<!doctype html>
 <html lang="${locale}">
 <head>
@@ -42,8 +41,8 @@ function webShell(ctx: AppContext, locale: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Artifact Center</title>
 <link rel="icon" href="/_artc/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/_artc/app.css?v=${v}">
-<script type="module" src="/_artc/app.js?v=${v}"></script>
+<link rel="stylesheet" href="/_artc/app.css">
+<script type="module" src="/_artc/app.js"></script>
 </head>
 <body data-version="${escapeHtml(ctx.version)}">
 <noscript>Artifact Center needs JavaScript. · Artifact Center 需要启用 JavaScript。</noscript>

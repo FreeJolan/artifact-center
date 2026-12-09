@@ -31,7 +31,11 @@ async function main() {
   const server = new Hono();
   // Like the Vercel CDN, serve the platform's own static files under /_artc/ on every host. Requests that match no file
   // (such as the gateway's /_artc/auth) fall through to the application.
-  if (publicDir) server.use('/_artc/*', serveStatic({ root: publicDir }));
+  if (publicDir)
+    server.use(
+      '/_artc/*',
+      serveStatic({ root: publicDir, onFound: (_path, c) => c.header('Cache-Control', 'no-cache') }),
+    );
   server.route('/', createApp(ctx));
 
   const port = Number(process.env.PORT ?? 8787);
