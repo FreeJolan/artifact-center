@@ -8,7 +8,7 @@ Artifact Center reads its configuration from environment variables once at start
 | --- | --- |
 | `APP_URL` | Origin of the web app and API, e.g. `https://hub.example.com`. No path. Must use https (http only for `localhost`). |
 | `FILES_DOMAIN` | The content domain, e.g. `example-content.com`. Each artifact is served from `<id>.FILES_DOMAIN`. It must be a **separate registrable domain**, not the platform domain or a subdomain of it. See [Why two domains](#why-two-domains). |
-| `DATABASE_URL` | Postgres connection string (Postgres 15 or later). |
+| `DATABASE_URL` | Postgres connection string (Postgres 15 or later). On serverless platforms, use a pooled connection (for Neon, the `-pooler` host). |
 | `AUTH_SECRET` | Random secret (32+ characters) for sessions. |
 | `CONTENT_TOKEN_SECRET` | A different random secret (32+ characters) that signs access to private artifacts. |
 | `STORAGE` | `s3` or `local`. |
@@ -61,6 +61,7 @@ Administrators can add more in the web app. People who are not allowlisted can s
 | `CRON_SECRET` | — | Required on Vercel: the hourly cleanup endpoint checks it. |
 | `PORT`, `HOST` | 8787, 0.0.0.0 | Docker and Node.js only. |
 | `MIGRATE_ON_START` | true | Docker and Node.js only: apply database migrations at startup. |
+| `DATABASE_URL_UNPOOLED` | — | A direct (unpooled) connection for migrations, when `DATABASE_URL` goes through a pooler. The Neon integration on Vercel sets it. |
 
 ## Why two domains
 

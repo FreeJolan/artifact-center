@@ -78,6 +78,7 @@ jobs:
         env:
           MIGRATE: "1"
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
       - name: Deploy
         run: npx --yes vercel@68.7.0 deploy --prebuilt --prod --token "$VERCEL_TOKEN"
         env:

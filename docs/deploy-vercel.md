@@ -34,7 +34,7 @@ Create at least one of: a GitHub OAuth app, a Google OAuth client, an OIDC clien
 
 ## Deploying from GitHub Actions
 
-This repository deploys its own staging and production instances with `.github/workflows/deploy-staging.yml` and `release.yml`: `pnpm build:vercel` with `MIGRATE=1`, then `vercel deploy --prebuilt --prod`. They need the `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` and `DATABASE_URL` secrets in a GitHub environment.
+This repository deploys its own staging and production instances with `.github/workflows/deploy-staging.yml` and `release.yml`: `pnpm build:vercel` with `MIGRATE=1`, then `vercel deploy --prebuilt --prod`. They need the `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `DATABASE_URL` and `DATABASE_URL_UNPOOLED` secrets in a GitHub environment.
 
 ## Costs
 

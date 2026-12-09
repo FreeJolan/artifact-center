@@ -1,9 +1,10 @@
-// Applies the database migrations to DATABASE_URL: `pnpm --filter @artifact-center/db migrate`.
+// Applies the database migrations: `pnpm --filter @artifact-center/db migrate`.
+// Uses DATABASE_URL_UNPOOLED when set: migrations need a direct connection, not a transaction-mode pooler.
 import { createDatabase, runMigrations } from '../src/client';
 
-const url = process.env.DATABASE_URL;
+const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
 if (!url) {
-  console.error('DATABASE_URL is not set.');
+  console.error('Neither DATABASE_URL_UNPOOLED nor DATABASE_URL is set.');
   process.exit(1);
 }
 const handle = createDatabase(url, { max: 1 });
