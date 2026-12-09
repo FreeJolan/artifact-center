@@ -33,12 +33,13 @@ import {
   versionFiles,
   versions,
 } from '@artifact-center/db';
-import { blobKey, IntegrityError } from '@artifact-center/storage';
+import { type BlobStore, blobKey, IntegrityError } from '@artifact-center/storage';
 import { and, count, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import type { Principal } from '../auth/principal';
 import { requirePublisher } from '../auth/principal';
 import type { AppContext } from '../context';
 import { type ArtifactRow, artifactLinks, describeAccess, listShares, loadArtifact, loadManaged } from './access';
+import { bucketOfSpace, bucketStore } from './buckets';
 import { notify } from './notifications';
 import { lockSpace, quotaError, type Space, spaceLimit, spaceOfArtifact, spaceUsage } from './quotas';
 import { holdBlobs } from './reclaim';
@@ -192,14 +193,20 @@ export function parseUploadRequest(
  * Content this user already has on the server: blobs referenced by their own artifacts, with the verified size.
  * Deduplication is per owner, so nobody can reference (or learn about) another user's content by its hash.
  */
-async function ownedBlobs(ctx: AppContext, userId: string, shas: string[]): Promise<Map<string, number>> {
+async function ownedBlobs(
+  ctx: AppContext,
+  userId: string,
+  shas: string[],
+  bucketId: string,
+): Promise<Map<string, number>> {
   if (shas.length === 0) return new Map();
+  // Only content in the bucket the upload goes to: deduplication never crosses buckets.
   const rows = await ctx.db
     .selectDistinct({ sha256: blobs.sha256, size: blobs.size })
     .from(versionFiles)
     .innerJoin(artifacts, eq(artifacts.id, versionFiles.artifactId))
-    .innerJoin(blobs, eq(blobs.sha256, versionFiles.sha256))
-    .where(and(eq(artifacts.ownerId, userId), inArray(versionFiles.sha256, shas)));
+    .innerJoin(blobs, and(eq(blobs.sha256, versionFiles.sha256), eq(blobs.bucketId, versionFiles.bucketId)))
+    .where(and(eq(artifacts.ownerId, userId), inArray(versionFiles.sha256, shas), eq(versionFiles.bucketId, bucketId)));
   return new Map(rows.map((row) => [row.sha256, row.size]));
 }
 
@@ -362,7 +369,16 @@ export async function createUpload(
     if (known !== undefined && known !== file.size) throw sizeMismatch(file.path);
     distinct.set(file.sha256, file.size);
   }
-  const have = await ownedBlobs(ctx, principal.user.id, [...distinct.keys()]);
+  // Storage counts in the artifact's space: the team's for team artifacts, the publisher's own otherwise. The space
+  // also decides the bucket the bytes go to.
+  const space: Space = artifact
+    ? spaceOfArtifact(artifact)
+    : request.teamId
+      ? { kind: 'team', id: request.teamId }
+      : { kind: 'user', id: principal.user.id };
+  const bucketId = await bucketOfSpace(ctx, space);
+  const store = await bucketStore(ctx, bucketId);
+  const have = await ownedBlobs(ctx, principal.user.id, [...distinct.keys()], bucketId);
   for (const file of request.files) {
     const size = have.get(file.sha256);
     if (size !== undefined && size !== file.size) throw sizeMismatch(file.path);
@@ -380,12 +396,6 @@ export async function createUpload(
       zh: '未完成的上传太多。请完成它们或等它们过期（24 小时）后再发布。',
     });
   }
-  // Storage counts in the artifact's space: the team's for team artifacts, the publisher's own otherwise.
-  const space: Space = artifact
-    ? spaceOfArtifact(artifact)
-    : request.teamId
-      ? { kind: 'team', id: request.teamId }
-      : { kind: 'user', id: principal.user.id };
   const usage = await spaceUsage(ctx.db, space, now);
   const incoming = missing.reduce((total, [, size]) => total + size, 0);
   const limit = await spaceLimit(ctx, space);
@@ -398,7 +408,7 @@ export async function createUpload(
   for (const [sha256, size] of missing) {
     const key = blobKey(sha256, uploadId);
     pending[sha256] = { key, size };
-    const direct = await ctx.store.presignPut(key, size, sha256, PRESIGN_SECONDS);
+    const direct = await store.presignPut(key, size, sha256, PRESIGN_SECONDS);
     plan.push(
       direct
         ? { sha256, size, method: 'PUT', url: direct.url, headers: direct.headers, authenticate: false }
@@ -414,13 +424,14 @@ export async function createUpload(
   }
 
   // Blobs the client skips stay on the server at least until this upload expires.
-  await holdBlobs(ctx, [...have.keys()], expiresAt);
+  await holdBlobs(ctx, bucketId, [...have.keys()], expiresAt);
   const { artifactId: _artifactId, force: _force, team: _team, ...stored } = request;
   await ctx.db.insert(uploads).values({
     id: uploadId,
     userId: principal.user.id,
     artifactId: artifact?.id ?? null,
     teamId: space.kind === 'team' ? space.id : null,
+    bucketId,
     // The version the update builds on: the main line's latest, or the language line's (0 when it starts one).
     baseVersion: request.force
       ? null
@@ -517,9 +528,10 @@ export async function putBlob(
   if (!target || !body) {
     throw bad('UNEXPECTED_BLOB', 'This upload session does not expect that file.', '这个上传会话不需要这个文件。');
   }
-  if (await ctx.store.head(target.key)) return;
+  const store = await bucketStore(ctx, upload.bucketId);
+  if (await store.head(target.key)) return;
   try {
-    await ctx.store.writeVerified(target.key, body, target.size, sha256);
+    await store.writeVerified(target.key, body, target.size, sha256);
   } catch (error) {
     if (error instanceof IntegrityError) {
       throw new AppError(400, 'BLOB_MISMATCH', {
@@ -531,8 +543,8 @@ export async function putBlob(
   }
 }
 
-async function readText(ctx: AppContext, key: string): Promise<string> {
-  const object = await ctx.store.get(key);
+async function readText(store: BlobStore, key: string): Promise<string> {
+  const object = await store.get(key);
   if (!object) return '';
   return Buffer.from(await new Response(object.body).arrayBuffer()).toString('utf8');
 }
@@ -541,14 +553,20 @@ async function readText(ctx: AppContext, key: string): Promise<string> {
  * Scans text files that were never scanned: new uploads, and existing blobs first published with --allow-secrets.
  * Returns the hashes that were actually scanned (only those may be marked as scanned).
  */
-async function scanForSecrets(ctx: AppContext, files: ManifestFile[], pending: UploadPending): Promise<Set<string>> {
+async function scanForSecrets(
+  ctx: AppContext,
+  store: BlobStore,
+  bucketId: string,
+  files: ManifestFile[],
+  pending: UploadPending,
+): Promise<Set<string>> {
   const existing = files.filter((file) => !pending[file.sha256]).map((file) => file.sha256);
   const unscanned = new Map<string, string>();
   if (existing.length > 0) {
     const rows = await ctx.db
       .select({ sha256: blobs.sha256, storageKey: blobs.storageKey })
       .from(blobs)
-      .where(and(inArray(blobs.sha256, existing), eq(blobs.scanned, false)));
+      .where(and(eq(blobs.bucketId, bucketId), inArray(blobs.sha256, existing), eq(blobs.scanned, false)));
     for (const row of rows) unscanned.set(row.sha256, row.storageKey);
   }
   let budget = SCAN_TOTAL_LIMIT;
@@ -559,7 +577,7 @@ async function scanForSecrets(ctx: AppContext, files: ManifestFile[], pending: U
     if (file.size > budget) break;
     budget -= file.size;
     scanned.add(file.sha256);
-    const found = detectSecret(await readText(ctx, key));
+    const found = detectSecret(await readText(store, key));
     if (found) {
       throw new AppError(
         400,
@@ -579,13 +597,13 @@ function base64Sha(hex: string): string {
   return Buffer.from(hex, 'hex').toString('base64');
 }
 
-async function verifyStored(ctx: AppContext, key: string, size: number, sha256: string): Promise<boolean> {
-  const head = await ctx.store.head(key);
+async function verifyStored(store: BlobStore, key: string, size: number, sha256: string): Promise<boolean> {
+  const head = await store.head(key);
   if (!head || head.size !== size) return false;
   if (head.checksumSha256) return head.checksumSha256 === base64Sha(sha256);
   // The local store verifies while writing; for any other store without checksums, read the bytes back.
-  if (ctx.store.kind === 'local') return true;
-  const object = await ctx.store.get(key);
+  if (store.kind === 'local') return true;
+  const object = await store.get(key);
   if (!object) return false;
   const hash = createHash('sha256');
   for await (const chunk of object.body as unknown as AsyncIterable<Uint8Array>) hash.update(chunk);
@@ -593,16 +611,21 @@ async function verifyStored(ctx: AppContext, key: string, size: number, sha256: 
 }
 
 /** Copies uploaded by this session that lost to an existing blob with the same content are not referenced; delete them. */
-async function removeRedundantCopies(ctx: AppContext, pending: UploadPending): Promise<void> {
+async function removeRedundantCopies(
+  ctx: AppContext,
+  store: BlobStore,
+  bucketId: string,
+  pending: UploadPending,
+): Promise<void> {
   const shas = Object.keys(pending);
   if (shas.length === 0) return;
   const rows = await ctx.db
     .select({ sha256: blobs.sha256, storageKey: blobs.storageKey })
     .from(blobs)
-    .where(inArray(blobs.sha256, shas));
+    .where(and(eq(blobs.bucketId, bucketId), inArray(blobs.sha256, shas)));
   for (const row of rows) {
     const ours = pending[row.sha256]?.key;
-    if (ours && ours !== row.storageKey) await ctx.store.delete(ours).catch(() => {});
+    if (ours && ours !== row.storageKey) await store.delete(ours).catch(() => {});
   }
 }
 
@@ -612,11 +635,12 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
   if (upload.expiresAt < ctx.now()) throw uploadNotFound();
   requirePublisher(principal);
   const request = upload.request;
+  const store = await bucketStore(ctx, upload.bucketId);
 
   // Every blob must be in storage and match its hash. When the store does not report a checksum, hash the bytes.
   const missing: string[] = [];
   for (const [sha256, target] of Object.entries(upload.pending)) {
-    if (!(await verifyStored(ctx, target.key, target.size, sha256))) missing.push(sha256);
+    if (!(await verifyStored(store, target.key, target.size, sha256))) missing.push(sha256);
   }
   if (missing.length > 0) {
     throw new AppError(
@@ -626,7 +650,9 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       { missing },
     );
   }
-  const scanned = request.allowSecrets ? new Set<string>() : await scanForSecrets(ctx, request.files, upload.pending);
+  const scanned = request.allowSecrets
+    ? new Set<string>()
+    : await scanForSecrets(ctx, store, upload.bucketId, request.files, upload.pending);
 
   let artifact = upload.artifactId ? await loadManaged(ctx, upload.artifactId, principal) : null;
   // Membership may have changed since the upload started.
@@ -679,9 +705,10 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       await tx
         .update(blobs)
         .set({ scanned: true })
-        .where(inArray(blobs.sha256, [...scanned]));
+        .where(and(eq(blobs.bucketId, upload.bucketId), inArray(blobs.sha256, [...scanned])));
     }
     const pendingRows = Object.entries(upload.pending).map(([sha256, target]) => ({
+      bucketId: upload.bucketId,
       sha256,
       size: target.size,
       storageKey: target.key,
@@ -693,7 +720,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
     const present = await tx
       .select({ sha256: blobs.sha256 })
       .from(blobs)
-      .where(inArray(blobs.sha256, needed))
+      .where(and(eq(blobs.bucketId, upload.bucketId), inArray(blobs.sha256, needed)))
       .for('share');
     if (present.length !== needed.length) {
       throw new AppError(409, 'CONTENT_GONE', {
@@ -857,7 +884,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       secretsAllowed: request.allowSecrets,
       lang: request.line ?? null,
     });
-    await insertVersionFiles(tx, artifact.id, version, request.files);
+    await insertVersionFiles(tx, artifact.id, version, request.files, upload.bucketId);
     const shares = await tx
       .select({ email: artifactShares.email })
       .from(artifactShares)
@@ -880,7 +907,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
 
   try {
     const published = await run;
-    await removeRedundantCopies(ctx, upload.pending);
+    await removeRedundantCopies(ctx, store, upload.bucketId, upload.pending);
     // A new artifact published with shares: tell those people.
     if (!upload.artifactId && request.shares?.length) {
       const created = await loadArtifact(ctx, published.artifactId);
@@ -902,11 +929,13 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
 
 type Tx = Parameters<Parameters<AppContext['db']['transaction']>[0]>[0];
 
+/** `bucketId`: where the bytes are (a file may name its own, when a rollback copies files from another bucket). */
 export async function insertVersionFiles(
   tx: Tx | AppContext['db'],
   artifactId: string,
   version: number,
-  files: ManifestFile[],
+  files: (ManifestFile & { bucketId?: string })[],
+  bucketId = '',
 ) {
   const rows = files.map((file) => ({
     artifactId,
@@ -915,6 +944,7 @@ export async function insertVersionFiles(
     size: file.size,
     sha256: file.sha256,
     contentType: contentTypeFor(file.path),
+    bucketId: file.bucketId ?? bucketId,
   }));
   for (let i = 0; i < rows.length; i += 500) await tx.insert(versionFiles).values(rows.slice(i, i + 500));
 }

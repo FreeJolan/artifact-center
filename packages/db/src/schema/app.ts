@@ -23,6 +23,23 @@ const createdAt = () => timestamp('created_at', { withTimezone: true }).defaultN
 export type TeamRole = 'admin' | 'member' | 'viewer';
 
 /** Shared spaces. Slugs are never reused, so a deleted team keeps its row. */
+/**
+ * Buckets of one's own (design "later", section 5): S3-compatible buckets administrators register and assign to teams.
+ * The secret is encrypted at rest (AES-256-GCM under a key derived from AUTH_SECRET) and never returned.
+ */
+export const buckets = pgTable('buckets', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  endpoint: text('endpoint'),
+  region: text('region').notNull(),
+  bucket: text('bucket').notNull(),
+  forcePathStyle: boolean('force_path_style').notNull().default(false),
+  accessKeyId: text('access_key_id').notNull(),
+  secretEncrypted: text('secret_encrypted').notNull(),
+  createdBy: text('created_by'),
+  createdAt: createdAt(),
+});
+
 export const teams = pgTable('teams', {
   id: text('id').primaryKey(),
   slug: text('slug').notNull().unique(),
@@ -32,6 +49,8 @@ export const teams = pgTable('teams', {
     .references(() => user.id),
   createdAt: createdAt(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  /** Where the team's new content is stored; null for the instance's storage. */
+  bucketId: text('bucket_id').references(() => buckets.id),
 });
 
 export const teamMembers = pgTable(
@@ -347,23 +366,31 @@ export const versionFiles = pgTable(
     size: bigint('size', { mode: 'number' }).notNull(),
     sha256: text('sha256').notNull(),
     contentType: text('content_type').notNull(),
+    /** The bucket holding the bytes (see `blobs`). */
+    bucketId: text('bucket_id').notNull().default(''),
   },
   (t) => [primaryKey({ columns: [t.artifactId, t.version, t.path] }), index('version_files_sha256_idx').on(t.sha256)],
 );
 
-export const blobs = pgTable('blobs', {
-  sha256: text('sha256').primaryKey(),
-  size: bigint('size', { mode: 'number' }).notNull(),
-  /** `b/<sha256>/<upload id>`: every upload writes its own key, so a concurrent upload never overwrites live bytes. */
-  storageKey: text('storage_key').notNull(),
-  /** The server already ran the credential scan on this content. */
-  scanned: boolean('scanned').notNull().default(false),
-  createdAt: createdAt(),
-  /** An open upload reuses this blob without sending it again: it is kept at least until then. */
-  heldUntil: timestamp('held_until', { withTimezone: true }),
-  /** When the hourly job found that no version refers to it; it is deleted 24 hours later if that is still true. */
-  orphanedAt: timestamp('orphaned_at', { withTimezone: true }),
-});
+export const blobs = pgTable(
+  'blobs',
+  {
+    /** The bucket the bytes are in: empty for the instance's storage, else a `buckets.id`. */
+    bucketId: text('bucket_id').notNull().default(''),
+    sha256: text('sha256').notNull(),
+    size: bigint('size', { mode: 'number' }).notNull(),
+    /** `b/<sha256>/<upload id>`: every upload writes its own key, so a concurrent upload never overwrites live bytes. */
+    storageKey: text('storage_key').notNull(),
+    /** The server already ran the credential scan on this content. */
+    scanned: boolean('scanned').notNull().default(false),
+    createdAt: createdAt(),
+    /** An open upload reuses this blob without sending it again: it is kept at least until then. */
+    heldUntil: timestamp('held_until', { withTimezone: true }),
+    /** When the hourly job found that no version refers to it; it is deleted 24 hours later if that is still true. */
+    orphanedAt: timestamp('orphaned_at', { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.bucketId, t.sha256] })],
+);
 
 /**
  * Storage objects to delete (design phase 3, section 4): the blob's row is deleted first and its object queued here in
@@ -374,6 +401,7 @@ export const storageDeletions = pgTable(
   'storage_deletions',
   {
     storageKey: text('storage_key').primaryKey(),
+    bucketId: text('bucket_id').notNull().default(''),
     size: bigint('size', { mode: 'number' }).notNull(),
     createdAt: createdAt(),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -417,6 +445,8 @@ export const uploads = pgTable(
     artifactId: text('artifact_id'),
     /** The team space the upload goes to (its storage is reserved there), or null for the publisher's own space. */
     teamId: text('team_id'),
+    /** The bucket the upload writes to (empty for the instance's storage). */
+    bucketId: text('bucket_id').notNull().default(''),
     /** latest_version when the session was created; completing fails if someone published in between. */
     baseVersion: integer('base_version'),
     request: jsonb('request').$type<UploadRequest>().notNull(),

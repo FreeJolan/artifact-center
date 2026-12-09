@@ -2090,3 +2090,17 @@ a.chip-tag:hover {
 .dns-record code {
   overflow-wrap: anywhere;
 }
+
+/* Buckets */
+.bucket-form {
+  display: grid;
+  gap: 6px;
+}
+.bucket-form[open] {
+  padding-top: 4px;
+}
+.bucket-form summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13.5px;
+}

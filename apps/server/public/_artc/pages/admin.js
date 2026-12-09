@@ -310,6 +310,7 @@ export async function adminPage() {
   }
   if (tab === 'storage') {
     const body = h('div', { class: 'section-body' }, h('p', { class: 'muted' }, t('loading')));
+    const bucketsBody = h('div', { class: 'section-body' }, h('p', { class: 'muted' }, t('loading')));
     render(
       'admin',
       h(
@@ -327,6 +328,13 @@ export async function adminPage() {
         h(
           'section',
           { class: 'card' },
+          h('h2', { class: 'card-title' }, t('admin.buckets')),
+          h('p', { class: 'hint' }, t('admin.bucketsHint')),
+          bucketsBody,
+        ),
+        h(
+          'section',
+          { class: 'card' },
           h('h2', { class: 'card-title' }, t('admin.cleanup')),
           h('p', { class: 'hint' }, t('admin.cleanupHint')),
           cleanupForm({
@@ -337,7 +345,7 @@ export async function adminPage() {
         ),
       ),
     );
-    await loadStorageDefaults(body).catch(showError);
+    await Promise.all([loadStorageDefaults(body), loadBuckets(bucketsBody)]).catch(showError);
     return;
   }
 
@@ -413,7 +421,16 @@ function storageCell(storage, save, name) {
 }
 
 async function loadTeams(body) {
-  const data = await api('/admin/teams');
+  const [data, { buckets }] = await Promise.all([api('/admin/teams'), api('/admin/buckets')]);
+  const setBucket = (slug) => async (event) => {
+    try {
+      await api(`/admin/teams/${slug}`, { method: 'PATCH', body: { bucket: event.target.value || null } });
+      toast(t('saved'));
+      await loadTeams(body);
+    } catch (error) {
+      showError(error);
+    }
+  };
   const save = (slug) => async (storageMb) => {
     try {
       await api(`/admin/teams/${slug}`, { method: 'PATCH', body: { storageMb } });
@@ -441,8 +458,8 @@ async function loadTeams(body) {
           h(
             'tr',
             {},
-            [t('admin.team'), t('admin.members'), t('admin.artifacts'), t('admin.storage')].map((label) =>
-              h('th', { scope: 'col' }, label),
+            [t('admin.team'), t('admin.members'), t('admin.artifacts'), t('admin.storage'), t('admin.bucket')].map(
+              (label) => h('th', { scope: 'col' }, label),
             ),
           ),
         ),
@@ -457,8 +474,114 @@ async function loadTeams(body) {
               h('td', {}, String(team.members)),
               h('td', {}, String(team.artifacts)),
               h('td', {}, storageCell(team.storage, save(team.slug), team.name)),
+              h(
+                'td',
+                {},
+                h(
+                  'select',
+                  { class: 'select select-small', 'aria-label': t('admin.bucket'), onchange: setBucket(team.slug) },
+                  h('option', { value: '', selected: !team.bucketId }, t('admin.instanceBucket')),
+                  buckets.map((bucket) =>
+                    h('option', { value: bucket.id, selected: team.bucketId === bucket.id }, bucket.name),
+                  ),
+                ),
+              ),
             ),
           ),
+        ),
+      ),
+    ),
+  );
+}
+
+/** Buckets of one's own: the list, and a form to register one (checked by writing a test object). */
+async function loadBuckets(body) {
+  const { buckets } = await api('/admin/buckets');
+  const field = (key, label, attrs = {}) => {
+    const input = h('input', { class: 'input', id: `bucket-${key}`, autocomplete: 'off', ...attrs });
+    return [h('label', { class: 'label', for: `bucket-${key}` }, label), input];
+  };
+  const inputs = {
+    name: field('name', t('admin.bucketName'), { placeholder: 'Research data' }),
+    endpoint: field('endpoint', t('admin.bucketEndpoint'), {
+      placeholder: 'https://<account>.r2.cloudflarestorage.com',
+    }),
+    region: field('region', t('admin.bucketRegion'), { placeholder: 'auto' }),
+    bucket: field('bucket', t('admin.bucketBucket')),
+    accessKeyId: field('accessKeyId', t('admin.bucketKey')),
+    secretAccessKey: field('secretAccessKey', t('admin.bucketSecret'), { type: 'password' }),
+  };
+  const pathStyle = h('input', { type: 'checkbox', id: 'bucket-path-style' });
+  const add = async () => {
+    const payload = Object.fromEntries(Object.entries(inputs).map(([key, [, input]]) => [key, input.value]));
+    try {
+      await api('/admin/buckets', { method: 'POST', body: { ...payload, forcePathStyle: pathStyle.checked } });
+      toast(t('saved'));
+      await loadBuckets(body);
+    } catch (error) {
+      showError(error);
+    }
+  };
+  const remove = (id) => async () => {
+    try {
+      await api(`/admin/buckets/${id}`, { method: 'DELETE' });
+      await loadBuckets(body);
+    } catch (error) {
+      showError(error);
+    }
+  };
+  fill(
+    body,
+    buckets.length
+      ? h(
+          'ul',
+          { class: 'views-list' },
+          buckets.map((bucket) =>
+            h(
+              'li',
+              {},
+              h(
+                'span',
+                { class: 'views-who' },
+                h('strong', {}, bucket.name),
+                h(
+                  'span',
+                  { class: 'muted mono' },
+                  `${bucket.bucket}${bucket.endpoint ? ` · ${new URL(bucket.endpoint).host}` : ''}`,
+                ),
+              ),
+              h(
+                'span',
+                { class: 'row-meta' },
+                t('admin.bucketUse', {
+                  teams: bucket.teams.length ? bucket.teams.join(', ') : '—',
+                  blobs: bucket.blobs,
+                }),
+              ),
+              bucket.teams.length || bucket.blobs
+                ? null
+                : h(
+                    'button',
+                    { class: 'button button-small button-danger-quiet', type: 'button', onclick: remove(bucket.id) },
+                    t('admin.bucketRemove'),
+                  ),
+            ),
+          ),
+        )
+      : h('p', { class: 'muted' }, t('admin.noBuckets')),
+    h(
+      'details',
+      { class: 'bucket-form' },
+      h('summary', {}, t('admin.bucketAdd')),
+      ...Object.values(inputs).flat(),
+      h('label', { class: 'check-row' }, pathStyle, t('admin.bucketPathStyle')),
+      h(
+        'div',
+        { class: 'link-actions' },
+        h(
+          'button',
+          { class: 'button button-small button-primary', type: 'button', onclick: add },
+          t('admin.bucketCheckSave'),
         ),
       ),
     ),

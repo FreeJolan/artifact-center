@@ -42,6 +42,7 @@ import {
   updateArtifact,
   updateShares,
 } from '../services/artifacts';
+import { assignTeamBucket, bucketStore, createBucket, deleteBucket, listBuckets } from '../services/buckets';
 import { getPolicy, runCleanupPolicies, setPolicy } from '../services/cleanup';
 import {
   createThread,
@@ -894,9 +895,25 @@ export function createApi(ctx: AppContext) {
     return c.json(await setPolicy(ctx, principal.user.id, { kind: 'instance' }, await readJson(c)));
   });
 
+  // Buckets of one's own: registered here, assigned to teams in the teams list.
+  admin.get('/buckets', async (c) => c.json(await listBuckets(ctx)));
+
+  admin.post('/buckets', async (c) => {
+    const principal = (await getPrincipal(ctx, c.req.raw.headers))!;
+    return c.json(await createBucket(ctx, principal.user.id, await readJson(c)));
+  });
+
+  admin.delete('/buckets/:id', async (c) => c.json(await deleteBucket(ctx, c.req.param('id'))));
+
   admin.get('/teams', async (c) => {
     const rows = await ctx.db
-      .select({ id: teams.id, slug: teams.slug, name: teams.name, createdAt: teams.createdAt })
+      .select({
+        id: teams.id,
+        slug: teams.slug,
+        name: teams.name,
+        createdAt: teams.createdAt,
+        bucketId: teams.bucketId,
+      })
       .from(teams)
       .where(isNull(teams.deletedAt))
       .orderBy(teams.slug)
@@ -914,6 +931,7 @@ export function createApi(ctx: AppContext) {
         createdAt: team.createdAt.toISOString(),
         members: members?.n ?? 0,
         artifacts: items?.n ?? 0,
+        bucketId: team.bucketId,
         storage: await storageOf(ctx, { kind: 'team', id: team.id }),
       });
     }
@@ -931,6 +949,7 @@ export function createApi(ctx: AppContext) {
     const body = await readJson(c);
     if (body.storageMb !== undefined)
       await setOverride(ctx, principal.user.id, { kind: 'team', id: team.id }, body.storageMb);
+    if (body.bucket !== undefined) await assignTeamBucket(ctx, team.id, body.bucket);
     return c.json({ ok: true, storage: await storageOf(ctx, { kind: 'team', id: team.id }) });
   });
 
@@ -1031,18 +1050,20 @@ export async function runHourlyCleanup(ctx: AppContext) {
           ctx.db.select({ id: uploads.id }).from(uploads).where(lt(uploads.expiresAt, now)).limit(500),
         ),
       )
-      .returning({ id: uploads.id, pending: uploads.pending, status: uploads.status });
+      .returning({ id: uploads.id, pending: uploads.pending, status: uploads.status, bucketId: uploads.bucketId });
     if (expired.length === 0) break;
     for (const upload of expired) {
       if (upload.status !== 'open') continue;
+      const store = await bucketStore(ctx, upload.bucketId).catch(() => null);
+      if (!store) continue;
       for (const target of Object.values(upload.pending)) {
         const [registered] = await ctx.db
           .select({ key: blobs.storageKey })
           .from(blobs)
-          .where(eq(blobs.storageKey, target.key))
+          .where(and(eq(blobs.bucketId, upload.bucketId), eq(blobs.storageKey, target.key)))
           .limit(1);
         if (!registered) {
-          await ctx.store.delete(target.key).catch(() => {});
+          await store.delete(target.key).catch(() => {});
           objects += 1;
         }
       }
