@@ -50,4 +50,51 @@ describe.runIf(enabled)('S3-compatible storage', () => {
       await h.close();
     }
   });
+
+  it.runIf(Boolean(process.env.S3_TEST_TEAM_BUCKET))('stores a team’s content in its own bucket', async () => {
+    const h = await createHarness({
+      ...env,
+      STORAGE: 's3',
+      S3_REGION: process.env.S3_TEST_REGION || 'auto',
+      S3_FORCE_PATH_STYLE: process.env.S3_TEST_FORCE_PATH_STYLE ?? 'false',
+      BLOB_CACHE_MB: '0',
+    });
+    try {
+      const admin = await signIn(h, 'admin@example.com');
+      const member = await signIn(h, 'team-storage@team.example');
+      const token = await cliToken(h, member);
+      const call = async (cookie: string, method: string, path: string, body: unknown) =>
+        (await (
+          await h.fetch(`${h.appUrl}/api/v1${path}`, {
+            method,
+            headers: { cookie, origin: h.appUrl, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          })
+        ).json()) as any;
+      const registered = await call(admin, 'POST', '/admin/buckets', {
+        name: 'Team bucket',
+        endpoint: env.S3_ENDPOINT,
+        region: process.env.S3_TEST_REGION || 'auto',
+        bucket: process.env.S3_TEST_TEAM_BUCKET,
+        forcePathStyle: process.env.S3_TEST_FORCE_PATH_STYLE === 'true',
+        accessKeyId: env.S3_ACCESS_KEY_ID,
+        secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+      });
+      expect(registered.ok).toBe(true);
+      await call(member, 'POST', '/teams', { slug: 'storage-team', name: 'Storage team' });
+      await call(admin, 'PATCH', '/admin/teams/storage-team', { bucket: registered.buckets[0].id });
+      const marker = `team-bucket-${Date.now()}`;
+      const site = await publish(
+        h,
+        token,
+        { 'index.html': `<!doctype html><p>${marker}</p>` },
+        { team: 'storage-team', visibility: 'link' },
+      );
+      expect(site.status).toBe(200);
+      const page = await h.fetch(contentUrl(site.body.artifactId, '/'), { headers: navigate });
+      expect(await page.text()).toContain(marker);
+    } finally {
+      await h.close();
+    }
+  });
 });

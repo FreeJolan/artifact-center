@@ -19,6 +19,7 @@ import type { AppContext } from '../context';
 import { hostOf, requestIp } from '../lib/http';
 import type { ArtifactRow } from '../services/access';
 import { loadArtifact } from '../services/access';
+import { bucketStore } from '../services/buckets';
 import { artifactForDomain } from '../services/domains';
 import { LINK_PRINCIPAL, linkValidUntil, openLink } from '../services/links';
 import { hashToken, languageLine } from '../services/publish';
@@ -38,6 +39,8 @@ interface FileEntry {
   sha256: string;
   contentType: string;
   storageKey: string;
+  /** The bucket holding the bytes (empty for the instance's storage). */
+  bucketId: string;
 }
 
 /** Version file lists never change, so each instance keeps the most recent ones in memory. */
@@ -70,9 +73,10 @@ async function versionFilesOf(
       sha256: versionFiles.sha256,
       contentType: versionFiles.contentType,
       storageKey: blobs.storageKey,
+      bucketId: versionFiles.bucketId,
     })
     .from(versionFiles)
-    .innerJoin(blobs, eq(blobs.sha256, versionFiles.sha256))
+    .innerJoin(blobs, and(eq(blobs.sha256, versionFiles.sha256), eq(blobs.bucketId, versionFiles.bucketId)))
     .where(and(eq(versionFiles.artifactId, artifactId), eq(versionFiles.version, version)));
   const files = new Map(rows.map((row) => [row.path, row]));
   versionCache.set(key, files);
@@ -460,6 +464,7 @@ async function serveFile(
   withEntryScript = true,
 ): Promise<Response> {
   const headers: Record<string, string> = { ...baseHeaders(), 'Content-Type': file.contentType };
+  const store = await bucketStore(ctx, file.bucketId);
   if (isPublic) {
     headers['Cache-Control'] = 'no-cache';
     headers['Access-Control-Allow-Origin'] = '*';
@@ -483,7 +488,7 @@ async function serveFile(
     isStorageSafe(file.contentType) &&
     (artifact.kind === 'file' || file.size >= STORAGE_REDIRECT_MIN_BYTES)
   ) {
-    const presigned = await ctx.store.presignGet(file.storageKey, {
+    const presigned = await store.presignGet(file.storageKey, {
       contentType: file.contentType,
       contentDisposition: contentDisposition(inline ? 'inline' : 'attachment', file.path),
       expiresInSeconds: PRESIGNED_GET_SECONDS,
@@ -499,7 +504,7 @@ async function serveFile(
   }
 
   if (inject) {
-    const object = await ctx.store.get(file.storageKey);
+    const object = await store.get(file.storageKey);
     if (!object) return new Response('Content is missing from storage.', { status: 502, headers: baseHeaders() });
     const body = request.method === 'HEAD' ? null : injectStream(object.body, entrySnippet(ctx.config.appUrl));
     if (!body) await object.body.cancel();
@@ -513,7 +518,7 @@ async function serveFile(
   if (range === 'unsatisfiable') {
     return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${file.size}` } });
   }
-  const object = await ctx.store.get(file.storageKey, range ?? undefined);
+  const object = await store.get(file.storageKey, range ?? undefined);
   if (!object) return new Response('Content is missing from storage.', { status: 502, headers: baseHeaders() });
   if (range && object.range) {
     headers['Content-Range'] = `bytes ${object.range.start}-${object.range.end}/${file.size}`;

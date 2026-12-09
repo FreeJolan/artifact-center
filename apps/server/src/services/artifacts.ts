@@ -467,7 +467,12 @@ export async function rollback(ctx: AppContext, principal: Principal, id: string
     return getArtifactDetail(ctx, principal, id);
   }
   const files = await ctx.db
-    .select({ path: versionFiles.path, size: versionFiles.size, sha256: versionFiles.sha256 })
+    .select({
+      path: versionFiles.path,
+      size: versionFiles.size,
+      sha256: versionFiles.sha256,
+      bucketId: versionFiles.bucketId,
+    })
     .from(versionFiles)
     .where(and(eq(versionFiles.artifactId, artifact.id), eq(versionFiles.version, source.number)));
   await ctx.db.transaction(async (tx) => {
