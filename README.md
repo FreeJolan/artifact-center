@@ -17,7 +17,10 @@ Your agent runs one command; the link stays the same when it publishes an update
 
 ## Get started
 
-- [Deploy on Vercel](docs/deploy-vercel.md)
+- [Deploy on Vercel](docs/deploy-vercel.md), or start from the button below and follow the guide for domains and sign-in:
+
+  [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FFreeJolan%2Fartifact-center&project-name=artifact-center&repository-name=artifact-center&env=APP_URL,FILES_DOMAIN,DATABASE_URL,AUTH_SECRET,CONTENT_TOKEN_SECRET,ADMIN_EMAILS,STORAGE,S3_ENDPOINT,S3_REGION,S3_BUCKET,S3_ACCESS_KEY_ID,S3_SECRET_ACCESS_KEY,CRON_SECRET&envDescription=Domains,+Postgres,+secrets,+administrators+and+S3-compatible+storage.+Add+a+sign-in+method+%28GitHub,+Google,+OIDC+or+email%29+before+you+use+the+instance.&envLink=https%3A%2F%2Fgithub.com%2FFreeJolan%2Fartifact-center%2Fblob%2Fmain%2Fdocs%2Fconfiguration.md)
+
 - [Deploy with Docker](docs/deploy-docker.md) (image: `ghcr.io/freejolan/artifact-center`)
 - [Configuration](docs/configuration.md)
 
