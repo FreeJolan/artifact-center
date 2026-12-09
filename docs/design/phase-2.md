@@ -37,7 +37,7 @@ A team is a shared space: its artifacts belong to the team, and its members see 
 - `teams (id, slug, name, created_by, created_at, deleted_at)`. Slugs are 3 to 32 characters of lowercase letters, digits and hyphens, and are never reused.
 - `team_members (team_id, user_id, role, added_by, added_at)` with `role` one of `admin`, `member`, `viewer`.
 - `team_invites (id, team_id, email, role, invited_by, created_at)`. An invite for an address that has an account becomes a membership at once; otherwise when that person first signs in. An invited address may sign in, as a shared one may (phase 1, section 5.2).
-- `artifacts.team_id` (nullable). The publisher stays `owner_id`.
+- `artifacts.team_id` (nullable). The publisher stays `owner_id`, but in a team, rights come from the team role only: a publisher who leaves the team, or becomes a viewer, loses them like anyone else.
 
 **Roles.**
 
@@ -55,7 +55,7 @@ A team is a shared space: its artifacts belong to the team, and its members see 
 
 **Publishing.** `deploy <path> --team <slug>` creates the artifact in the team. Updates keep the team; `--team` with a different team on `--update` fails with `TEAM_MISMATCH`. Access is checked again when the upload completes.
 
-**Moving.** The owner of a personal artifact can move it into a team they publish to. A team admin, or the owner, can move a team artifact back to the owner's personal space. Moving increments `access_epoch`.
+**Moving.** The owner of a personal artifact can move it into a team they publish to. A team admin, or the owner while they are a team member, can move a team artifact back to the owner's personal space. A team artifact never moves straight into another team. Moving increments `access_epoch`.
 
 **Interfaces.**
 

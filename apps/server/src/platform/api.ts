@@ -42,6 +42,18 @@ import {
 import { createLink, deleteOldLinks, listLinks, revokeLink } from '../services/links';
 import { preview } from '../services/preview';
 import { completeUpload, createUpload, hashToken, putBlob } from '../services/publish';
+import {
+  changeRole,
+  createTeam,
+  deleteTeam,
+  getTeam,
+  inviteMembers,
+  listMyTeams,
+  moveArtifact,
+  removeMember,
+  renameTeam,
+  revokeInvite,
+} from '../services/teams';
 
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 
@@ -268,9 +280,11 @@ export function createApi(ctx: AppContext) {
   // ---------- Artifacts ----------
   api.get('/artifacts', async (c) => {
     const principal = await requirePrincipal(ctx, c);
-    const scope = c.req.query('scope') === 'shared' ? 'shared' : 'mine';
+    const team = c.req.query('team');
+    const scope = team ? 'team' : c.req.query('scope') === 'shared' ? 'shared' : 'mine';
     const result = await listArtifacts(ctx, principal, {
       scope,
+      team,
       deleted: c.req.query('deleted') === '1',
       cursor: c.req.query('cursor'),
     });
@@ -314,6 +328,71 @@ export function createApi(ctx: AppContext) {
   api.delete('/artifacts/:id/links/:linkId', async (c) => {
     const principal = await requirePrincipal(ctx, c);
     return c.json(await revokeLink(ctx, principal, c.req.param('id'), c.req.param('linkId')));
+  });
+
+  // Moving into a team widens who can read the artifact, so it happens in the web app.
+  api.post('/artifacts/:id/move', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json(await moveArtifact(ctx, principal, c.req.param('id'), await readJson(c)));
+  });
+
+  // ---------- Teams ----------
+  // Anyone signed in lists their teams (the CLI too). Changing teams and membership widens or narrows access, so it
+  // is done in the web app; leaving a team is allowed anywhere.
+  api.get('/teams', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json({ ok: true, teams: await listMyTeams(ctx, principal) });
+  });
+
+  api.post('/teams', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json({ ok: true, team: await createTeam(ctx, principal, await readJson(c)) });
+  });
+
+  api.get('/teams/:slug', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json({ ok: true, team: await getTeam(ctx, principal, c.req.param('slug')) });
+  });
+
+  api.patch('/teams/:slug', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json({ ok: true, team: await renameTeam(ctx, principal, c.req.param('slug'), await readJson(c)) });
+  });
+
+  api.delete('/teams/:slug', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json(await deleteTeam(ctx, principal, c.req.param('slug')));
+  });
+
+  api.post('/teams/:slug/members', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json({ ok: true, ...(await inviteMembers(ctx, principal, c.req.param('slug'), await readJson(c))) });
+  });
+
+  api.patch('/teams/:slug/members/:userId', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    const team = await changeRole(ctx, principal, c.req.param('slug'), c.req.param('userId'), await readJson(c));
+    return c.json({ ok: true, team });
+  });
+
+  api.delete('/teams/:slug/members/:userId', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    const userId = c.req.param('userId');
+    if (userId !== principal.user.id) webOnly(principal);
+    return c.json(await removeMember(ctx, principal, c.req.param('slug'), userId));
+  });
+
+  api.delete('/teams/:slug/invites/:email', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    const team = await revokeInvite(ctx, principal, c.req.param('slug'), decodeURIComponent(c.req.param('email')));
+    return c.json({ ok: true, team });
   });
 
   api.post('/artifacts/:id/rollback', async (c) => {

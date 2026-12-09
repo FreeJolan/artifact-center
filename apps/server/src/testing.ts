@@ -149,6 +149,7 @@ export interface PublishOptions {
   routing?: 'static' | 'spa';
   allowSecrets?: boolean;
   force?: boolean;
+  team?: string;
 }
 
 export interface PublishOutcome {

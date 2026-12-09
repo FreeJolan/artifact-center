@@ -134,6 +134,23 @@ describe('CLI', () => {
     expect((await ac(['links', link])).links[0].status).toBe('revoked');
   });
 
+  it('publishes to a team and lists its space', async () => {
+    const web = await signIn(h, 'dev@team.example');
+    const headers = { cookie: web, origin: base, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
+    await h.fetch(`${base}/api/v1/teams`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ slug: 'cli-team', name: 'CLI team' }),
+    });
+    expect((await ac(['teams'])).teams).toEqual([expect.objectContaining({ slug: 'cli-team', role: 'admin' })]);
+    const published = await ac(['deploy', 'site', '--team', 'cli-team', '--title', 'Team page']);
+    expect(published.ok).toBe(true);
+    const listed = await ac(['list', '--team', 'cli-team']);
+    expect(listed.artifacts.map((a: any) => a.title)).toEqual(['Team page']);
+    expect((await ac(['list'])).artifacts.map((a: any) => a.title)).not.toContain('Team page');
+    expect((await ac(['deploy', 'site', '--team', 'no-such-team'])).error.code).toBe('TEAM_NOT_FOUND');
+  });
+
   it('lists, inspects, deletes, restores and purges', async () => {
     const listed = await ac(['list']);
     expect(listed.artifacts.length).toBeGreaterThanOrEqual(3);

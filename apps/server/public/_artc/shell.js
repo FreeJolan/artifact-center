@@ -117,6 +117,7 @@ export function header(active) {
         { class: 'nav', 'aria-label': t('nav.label') },
         routeLink('/', { class: `nav-link${active === 'home' ? ' is-active' : ''}` }, t('nav.mine')),
         routeLink('/shared', { class: `nav-link${active === 'shared' ? ' is-active' : ''}` }, t('nav.shared')),
+        routeLink('/teams', { class: `nav-link${active === 'teams' ? ' is-active' : ''}` }, t('nav.teams')),
       )
     : null;
   return h(
@@ -149,6 +150,12 @@ export function render(active, main) {
 const ROUTES = [
   [/^\/$/, () => import('./pages/home.js').then((m) => m.homePage('mine'))],
   [/^\/shared$/, () => import('./pages/home.js').then((m) => m.homePage('shared'))],
+  [/^\/teams$/, () => import('./pages/teams.js').then((m) => m.teamsPage())],
+  [/^\/teams\/([a-z0-9-]{3,32})$/, (slug) => import('./pages/home.js').then((m) => m.homePage('team', slug))],
+  [
+    /^\/teams\/([a-z0-9-]{3,32})\/settings$/,
+    (slug) => import('./pages/teams.js').then((m) => m.teamSettingsPage(slug)),
+  ],
   [/^\/v\/([0-9a-hjkmnp-tv-z]{12})$/, (id) => import('./pages/viewer.js').then((m) => m.viewerPage(id))],
   [/^\/login$/, () => import('./pages/login.js').then((m) => m.loginPage())],
   [/^\/device$/, () => import('./pages/device.js').then((m) => m.devicePage())],

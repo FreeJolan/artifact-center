@@ -33,7 +33,8 @@ import { and, count, eq, gt, inArray, isNull, sql, sum } from 'drizzle-orm';
 import type { Principal } from '../auth/principal';
 import { requirePublisher } from '../auth/principal';
 import type { AppContext } from '../context';
-import { type ArtifactRow, artifactLinks, describeAccess, listShares, loadOwned } from './access';
+import { type ArtifactRow, artifactLinks, describeAccess, listShares, loadManaged } from './access';
+import { canPublishTo, TEAM_SLUG_RE, teamBySlug, teamMismatch, teamNotFound } from './teams';
 
 const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 const PRESIGN_SECONDS = 15 * 60;
@@ -111,7 +112,7 @@ function parseShares(value: unknown): string[] | null {
 export function parseUploadRequest(
   ctx: AppContext,
   body: Record<string, unknown>,
-): UploadRequest & { artifactId: string | null; force: boolean } {
+): UploadRequest & { artifactId: string | null; force: boolean; team: string | null } {
   if (!isArtifactKind(body.kind))
     throw bad('INVALID_KIND', 'kind must be "site" or "file".', 'kind 必须是 site 或 file。');
   const allowSecrets = body.allowSecrets === true;
@@ -128,6 +129,13 @@ export function parseUploadRequest(
     throw bad('INVALID_ROUTING', 'routing must be "static" or "spa".', 'routing 必须是 static 或 spa。');
   }
   const artifactId = typeof body.artifactId === 'string' && body.artifactId ? body.artifactId : null;
+  if (
+    body.team !== undefined &&
+    body.team !== null &&
+    (typeof body.team !== 'string' || !TEAM_SLUG_RE.test(body.team))
+  ) {
+    throw bad('INVALID_TEAM', 'team must be a team slug.', 'team 必须是团队标识。');
+  }
   return {
     kind: body.kind,
     files,
@@ -139,6 +147,7 @@ export function parseUploadRequest(
     allowSecrets,
     artifactId,
     force: body.force === true,
+    team: (body.team as string | undefined) ?? null,
   };
 }
 
@@ -284,7 +293,11 @@ export async function createUpload(
   let artifact: ArtifactRow | null = null;
 
   if (request.artifactId) {
-    artifact = await loadOwned(ctx, request.artifactId, principal.user.id);
+    artifact = await loadManaged(ctx, request.artifactId, principal);
+    if (request.team !== null) {
+      const team = await teamBySlug(ctx, request.team);
+      if (team?.id !== artifact.teamId) throw teamMismatch();
+    }
     if (artifact.kind !== request.kind) {
       throw bad(
         'KIND_MISMATCH',
@@ -302,6 +315,13 @@ export async function createUpload(
         warnings: [],
       });
     }
+  }
+
+  // A new artifact in a team space: the publisher must be able to publish there.
+  if (!artifact && request.team !== null) {
+    const team = await teamBySlug(ctx, request.team);
+    if (!team || !(await canPublishTo(ctx, team.id, principal))) throw teamNotFound(request.team);
+    request.teamId = team.id;
   }
 
   const distinct = new Map<string, number>();
@@ -354,7 +374,7 @@ export async function createUpload(
   }
 
   const expiresAt = new Date(now.getTime() + UPLOAD_TTL_MS);
-  const { artifactId: _artifactId, force: _force, ...stored } = request;
+  const { artifactId: _artifactId, force: _force, team: _team, ...stored } = request;
   await ctx.db.insert(uploads).values({
     id: uploadId,
     userId: principal.user.id,
@@ -550,7 +570,11 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
   }
   const scanned = request.allowSecrets ? new Set<string>() : await scanForSecrets(ctx, request.files, upload.pending);
 
-  let artifact = upload.artifactId ? await loadOwned(ctx, upload.artifactId, principal.user.id) : null;
+  let artifact = upload.artifactId ? await loadManaged(ctx, upload.artifactId, principal) : null;
+  // Membership may have changed since the upload started.
+  if (!artifact && request.teamId && !(await canPublishTo(ctx, request.teamId, principal))) {
+    throw teamNotFound('');
+  }
 
   // Bytes this version adds to the artifact: content not in any earlier version of it.
   const distinct = new Map(request.files.map((file) => [file.sha256, file.size]));
@@ -609,6 +633,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
           .values({
             id: newArtifactId(),
             ownerId: principal.user.id,
+            teamId: request.teamId ?? null,
             kind: request.kind,
             title: defaultTitle(request.kind, request.files, request.title),
             visibility,

@@ -11,7 +11,19 @@ import { skillRoutes } from './skill';
 const AVATAR_HOSTS = ['https://avatars.githubusercontent.com', 'https://lh3.googleusercontent.com'];
 
 /** Paths served by the single-page web app. */
-const WEB_PATHS = ['/', '/shared', '/settings', '/settings/*', '/admin', '/admin/*', '/v/:id', '/device', '/login'];
+const WEB_PATHS = [
+  '/',
+  '/shared',
+  '/teams',
+  '/teams/*',
+  '/settings',
+  '/settings/*',
+  '/admin',
+  '/admin/*',
+  '/v/:id',
+  '/device',
+  '/login',
+];
 
 export function contentSecurityPolicy(ctx: AppContext): string {
   const { scheme, filesDomain, storage } = ctx.config;
