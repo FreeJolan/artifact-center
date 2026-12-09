@@ -11,3 +11,7 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - "@aws-sdk/client-s3@3.1187.0"
   - "@aws-sdk/s3-request-presigner@3.1187.0"
+overrides:
+  # drizzle-kit loads its config through @esbuild-kit, which pins an esbuild with a known dev-server advisory
+  # (GHSA-67mh-4wv8-2f99). Use the esbuild the rest of the workspace uses.
+  "@esbuild-kit/core-utils>esbuild": 0.28.2
