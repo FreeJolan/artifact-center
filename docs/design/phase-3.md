@@ -29,12 +29,12 @@ On an instance running phase 3:
 
 An access log records who opened an artifact, so owners can see whether it is used, and cleanup can tell what is unused.
 
-- **What counts as a view:** opening the artifact in the viewer page (the page tells the server, with the person's session), or opening it directly on its own domain (a top-level navigation, `Sec-Fetch-Dest: document`, recorded by the gateway). Subresources, frames (the viewer page's own frame, and embeds in other sites) and downloads from the viewer page do not count.
+- **What counts as a view:** opening the artifact in the viewer page (the page tells the server, with the person's session), or opening it directly on its own domain (a top-level navigation, `Sec-Fetch-Dest: document`, recorded by the gateway). A script (a request without browser fetch metadata) fetching a single file or a page counts too; a range request does not count again. Subresources, frames (the viewer page's own frame, and embeds in other sites) and downloads from the viewer page do not count, so the cleanup card tells people to mark artifacts used that way "Keep".
 - **Data:** `access_log (id, artifact_id, version, at, user_id null, link_id null, via, viewer_key, bucket)`.
   - `via` is `owner`, `team`, `share`, `link` (a temporary link), or `public` (an artifact open to anyone with the link).
   - `viewer_key` is `user:<id>`, `link:<id>`, or for anonymous visitors of public artifacts `anon:<hash>`: an HMAC of the client address and user agent with a key derived from the server secret and the date. It is the same on every server instance for a day, cannot be linked across days, and no address or user agent is stored.
-- **Write load:** a viewer opening the same artifact again in the same 30-minute window is not recorded again: `bucket` is the window's number, and a unique index on `(artifact_id, viewer_key, bucket)` drops repeats across server instances. A small in-memory cache skips the database for repeats on one instance. Records are written after the response (`ctx.defer`).
-- **Last opened:** `artifacts.last_viewed_at`, updated with a view at most once an hour. Cleanup of unused artifacts uses it. An artifact that was never opened counts from its last publish.
+- **Write load:** a viewer opening the same artifact again in the same 30-minute window is not recorded again: `bucket` is the window's number, and a unique index on `(artifact_id, viewer_key, bucket)` drops repeats across server instances. A small in-memory cache skips the database for repeats on one instance. At most 200 anonymous viewers are recorded per artifact in one window, since visitors choose their user agent. Records are written after the response (`ctx.defer`).
+- **Last opened:** `artifacts.last_viewed_at`, updated with a view at most once an hour. Cleanup of unused artifacts uses it. An artifact that was never opened counts from its last publish; artifacts that exist when the access log is added count as opened at that moment.
 - **Retention:** `ACCESS_LOG_DAYS` (default 90). The hourly job deletes older records in batches.
 - **Who sees what:** people who can manage the artifact see, for the last 30 days: views per day, unique viewers, signed-in viewers with their last view, and views through each temporary link. People who only read an artifact see nothing. The docs say that owners can see who opened their artifacts.
 - **Interfaces:** `GET /api/v1/artifacts/:id/views?days=30`; a "Views" section in the details panel; `views <link>` in the CLI.
@@ -71,12 +71,12 @@ A policy belongs to a person (their personal artifacts), a team (set by its admi
   - `keepVersions`: keep the newest N versions (1 to 1000) and delete older ones.
   - `versionDays`: delete versions older than D days (1 to 3650).
   - `unusedDays`: move artifacts nobody opened for D days (7 to 3650) to the trash.
-- **Always kept:** the latest version, and any version younger than 24 hours. Artifacts marked "Keep" (`artifacts.keep`, set in the details panel by people who manage it) are never moved to the trash by a policy.
+- **Always kept:** the latest version, any version younger than 24 hours, and versions a temporary link that has not ended is pinned to. Artifacts an administrator took down are left alone, and the trash purge skips them too. Artifacts marked "Keep" (`artifacts.keep`, set in the details panel by people who manage it) are never moved to the trash by a policy.
 - **Trash:** administrators set how many days deleted artifacts stay in the trash before they are purged (`trashDays`, off by default). The details panel of a deleted artifact says when it will be purged.
 - **Telling people:** when a policy moves artifacts to the trash, their owner (or the team admins) get one notification, `cleanup.trashed`, listing them, with a link to restore them.
 - **Running:** the hourly job applies policies in batches within its time budget, and records what it removed. Removing versions recomputes `storage_bytes`; the bytes are reclaimed by section 4.
 - **Data:** `cleanup_policies (owner_kind, owner_id, keep_versions, version_days, unused_days, updated_by, updated_at)`, with `owner_kind` one of `instance`, `user`, `team`.
-- **Interfaces:** a "Cleanup" card in settings, in team settings (admins) and in the admin page; `GET`/`PUT /api/v1/settings/cleanup`, `/api/v1/teams/:slug/cleanup`, `/api/v1/admin/cleanup` (web session only, since policies delete data). The card says what the policy would remove now before it is saved.
+- **Interfaces:** a "Cleanup" card in settings, in team settings (admins) and in the admin page; `GET`/`PUT /api/v1/settings/cleanup`, `/api/v1/teams/:slug/cleanup`, `/api/v1/admin/cleanup` (web session only, since policies delete data). The card says what the policy would remove now; saving asks for confirmation when that is anything.
 
 ## 6. Statistics for administrators
 

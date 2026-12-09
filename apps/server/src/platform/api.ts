@@ -63,6 +63,7 @@ import { preview } from '../services/preview';
 import { completeUpload, createUpload, hashToken, putBlob } from '../services/publish';
 import { getInstanceSettings, setInstanceSettings, setOverride, storageOf } from '../services/quotas';
 import { reclaimStorage } from '../services/reclaim';
+import { instanceStats } from '../services/stats';
 import {
   changeRole,
   createTeam,
@@ -834,6 +835,10 @@ export function createApi(ctx: AppContext) {
   admin.put('/settings', async (c) => {
     const principal = (await getPrincipal(ctx, c.req.raw.headers))!;
     return c.json({ ok: true, settings: await setInstanceSettings(ctx, principal.user.id, await readJson(c)) });
+  });
+
+  admin.get('/stats', async (c) => {
+    return c.json(await instanceStats(ctx, c.req.query('fresh') === '1'));
   });
 
   admin.get('/cleanup', async (c) => {

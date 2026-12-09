@@ -9,6 +9,7 @@
   --line: #dde2de;
   --line-strong: #b9c2bd;
   --accent: #0e6a5a;
+  --chart-1: #0f8a72;
   --accent-hover: #0b5749;
   --accent-fg: #ffffff;
   --accent-soft: #e1f0ec;
@@ -37,6 +38,7 @@
     --line: #2b322e;
     --line-strong: #46504a;
     --accent: #4fbfa4;
+    --chart-1: #38a88d;
     --accent-hover: #6fd2ba;
     --accent-fg: #0b1512;
     --accent-soft: #173a32;
@@ -59,6 +61,7 @@
   --line: #2b322e;
   --line-strong: #46504a;
   --accent: #4fbfa4;
+  --chart-1: #38a88d;
   --accent-hover: #6fd2ba;
   --accent-fg: #0b1512;
   --accent-soft: #173a32;
@@ -1842,7 +1845,7 @@ a.chip-tag:hover {
   display: block;
 }
 .views-bar {
-  fill: var(--accent);
+  fill: var(--chart-1);
 }
 .views-bar.is-empty {
   fill: var(--line);
@@ -1925,4 +1928,84 @@ a.chip-tag:hover {
   .cleanup-rule .muted {
     display: none;
   }
+}
+
+/* Statistics */
+.stats {
+  display: grid;
+  gap: 16px;
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+.stat-tile {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.stat-label {
+  color: var(--muted);
+  font-size: 13px;
+}
+.stat-value {
+  font-size: 26px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.stat-note {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.bar-chart {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 12px;
+}
+.bar-chart svg {
+  display: block;
+}
+.chart-bar {
+  fill: var(--chart-1);
+  pointer-events: none;
+}
+.chart-axis {
+  stroke: var(--line);
+}
+.chart-label {
+  fill: var(--muted);
+  font-size: 11px;
+}
+.chart-target {
+  fill: transparent;
+  outline: none;
+}
+.chart-target:hover,
+.chart-target:focus-visible {
+  fill: var(--sunken);
+  fill-opacity: 0.6;
+}
+.chart-tip {
+  position: absolute;
+  top: 0;
+  width: 120px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--fg);
+  color: var(--surface);
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+.chart-table summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
 }
