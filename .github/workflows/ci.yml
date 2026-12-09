@@ -48,6 +48,53 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
+  storage:
+    name: Storage (S3-compatible)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      S3_TEST_ENDPOINT: http://127.0.0.1:9000
+      S3_TEST_BUCKET: artifact-center-test
+      S3_TEST_ACCESS_KEY_ID: artifact-center
+      S3_TEST_SECRET_ACCESS_KEY: artifact-center-secret
+      S3_TEST_REGION: us-east-1
+      S3_TEST_FORCE_PATH_STYLE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # RustFS is an S3-compatible server that is served by path, like most self-hosted stores.
+      - name: Start RustFS
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/rustfs.zip" https://github.com/rustfs/rustfs/releases/download/1.0.6/rustfs-linux-x86_64-musl-v1.0.6.zip
+          echo "a4d109a09857c04bf5d11b2cec0fbbf0887819b9392e5d46d7d153dae6a1398f  $RUNNER_TEMP/rustfs.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/rustfs.zip" -d "$RUNNER_TEMP/rustfs"
+          mkdir -p "$RUNNER_TEMP/rustfs-data"
+          "$RUNNER_TEMP/rustfs/rustfs" server --address 127.0.0.1:9000 \
+            --access-key "$S3_TEST_ACCESS_KEY_ID" --secret-key "$S3_TEST_SECRET_ACCESS_KEY" \
+            "$RUNNER_TEMP/rustfs-data" > "$RUNNER_TEMP/rustfs.log" 2>&1 &
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:9000/ && break; sleep 1; done
+          AWS_ACCESS_KEY_ID="$S3_TEST_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$S3_TEST_SECRET_ACCESS_KEY" \
+            aws --region us-east-1 --endpoint-url http://127.0.0.1:9000 s3api create-bucket --bucket "$S3_TEST_BUCKET"
+      - run: pnpm exec vitest run packages/storage apps/server/src/s3.test.ts
+
   browser:
     name: Browser tests (${{ matrix.browser }})
     runs-on: ${{ matrix.os }}
