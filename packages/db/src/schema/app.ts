@@ -1,0 +1,172 @@
+import type { ArtifactKind, RoutingMode } from '@artifact-center/core';
+import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
+import { user } from './auth';
+
+export type Visibility = 'private' | 'link';
+export type UserRole = 'admin' | 'member' | 'viewer';
+
+const createdAt = () => timestamp('created_at', { withTimezone: true }).defaultNow().notNull();
+
+export const artifacts = pgTable(
+  'artifacts',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id')
+      .notNull()
+      .references(() => user.id),
+    kind: text('kind').$type<ArtifactKind>().notNull(),
+    title: text('title').notNull(),
+    visibility: text('visibility').$type<Visibility>().notNull().default('private'),
+    routing: text('routing').$type<RoutingMode>().notNull().default('static'),
+    /** Bumped whenever access is narrowed, which invalidates every content cookie issued before. */
+    accessEpoch: integer('access_epoch').notNull().default(0),
+    latestVersion: integer('latest_version').notNull(),
+    versionSeq: integer('version_seq').notNull(),
+    /** Bytes of distinct blobs first added by this artifact's versions; an approximation used for quotas. */
+    storageBytes: bigint('storage_bytes', { mode: 'number' }).notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    blockedAt: timestamp('blocked_at', { withTimezone: true }),
+    blockedReason: text('blocked_reason'),
+  },
+  (t) => [index('artifacts_owner_updated_idx').on(t.ownerId, t.updatedAt.desc())],
+);
+
+export const artifactShares = pgTable(
+  'artifact_shares',
+  {
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    createdBy: text('created_by')
+      .notNull()
+      .references(() => user.id),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.artifactId, t.email] }), index('artifact_shares_email_idx').on(t.email)],
+);
+
+export const versions = pgTable(
+  'versions',
+  {
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    contentHash: text('content_hash').notNull(),
+    fileCount: integer('file_count').notNull(),
+    totalBytes: bigint('total_bytes', { mode: 'number' }).notNull(),
+    routing: text('routing').$type<RoutingMode>().notNull(),
+    createdBy: text('created_by')
+      .notNull()
+      .references(() => user.id),
+    createdAt: createdAt(),
+    /** The publisher explicitly skipped the credential checks for this version. */
+    secretsAllowed: boolean('secrets_allowed').notNull().default(false),
+    /** For rollbacks: the version this one copies. */
+    restoredFrom: integer('restored_from'),
+  },
+  (t) => [primaryKey({ columns: [t.artifactId, t.number] })],
+);
+
+export const versionFiles = pgTable(
+  'version_files',
+  {
+    artifactId: text('artifact_id').notNull(),
+    version: integer('version').notNull(),
+    path: text('path').notNull(),
+    size: bigint('size', { mode: 'number' }).notNull(),
+    sha256: text('sha256').notNull(),
+    contentType: text('content_type').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.artifactId, t.version, t.path] }), index('version_files_sha256_idx').on(t.sha256)],
+);
+
+export const blobs = pgTable('blobs', {
+  sha256: text('sha256').primaryKey(),
+  size: bigint('size', { mode: 'number' }).notNull(),
+  /** `b/<sha256>/<upload id>`: every upload writes its own key, so a concurrent upload never overwrites live bytes. */
+  storageKey: text('storage_key').notNull(),
+  /** The server already ran the credential scan on this content. */
+  scanned: boolean('scanned').notNull().default(false),
+  createdAt: createdAt(),
+});
+
+export interface UploadRequest {
+  kind: ArtifactKind;
+  files: { path: string; size: number; sha256: string }[];
+  title: string | null;
+  explicitTitle: boolean;
+  visibility: Visibility | null;
+  shares: string[] | null;
+  routing: RoutingMode;
+  allowSecrets: boolean;
+}
+
+/** sha256 → storage key, for blobs the client still has to upload in this session. */
+export type UploadPending = Record<string, { key: string; size: number }>;
+
+export const uploads = pgTable(
+  'uploads',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    artifactId: text('artifact_id'),
+    /** latest_version when the session was created; completing fails if someone published in between. */
+    baseVersion: integer('base_version'),
+    request: jsonb('request').$type<UploadRequest>().notNull(),
+    pending: jsonb('pending').$type<UploadPending>().notNull(),
+    status: text('status').$type<'open' | 'done'>().notNull().default('open'),
+    result: jsonb('result').$type<Record<string, unknown>>(),
+    createdAt: createdAt(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('uploads_expires_idx').on(t.expiresAt)],
+);
+
+/** One-time tokens that let the content gateway set its cookie. Stored as sha256 of the token. */
+export const contentBootstraps = pgTable(
+  'content_bootstraps',
+  {
+    id: text('id').primaryKey(),
+    artifactId: text('artifact_id').notNull(),
+    version: integer('version'),
+    userId: text('user_id').notNull(),
+    path: text('path').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('content_bootstraps_expires_idx').on(t.expiresAt)],
+);
+
+/** Context for CLI sign-ins, shown on the confirmation page and the signed-in devices list. */
+export const cliLogins = pgTable(
+  'cli_logins',
+  {
+    /** sha256 of the device code. */
+    id: text('id').primaryKey(),
+    hostname: text('hostname').notNull(),
+    clientVersion: text('client_version').notNull(),
+    ip: text('ip'),
+    userAgent: text('user_agent'),
+    userId: text('user_id'),
+    sessionId: text('session_id'),
+    createdAt: createdAt(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('cli_logins_session_idx').on(t.sessionId)],
+);
+
+export const signupRules = pgTable(
+  'signup_rules',
+  {
+    kind: text('kind').$type<'email' | 'domain'>().notNull(),
+    value: text('value').notNull(),
+    createdBy: text('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.kind, t.value] })],
+);
