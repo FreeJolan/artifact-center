@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/FreeJolan/artifact-center/compare/v0.2.0...v0.2.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **skill:** describe every capability, the short name "center", and keep uploads private ([#46](https://github.com/FreeJolan/artifact-center/issues/46)) ([31bea37](https://github.com/FreeJolan/artifact-center/commit/31bea374e07165bd87c3f39e2ee1775f5eb32320))
+
 ## [0.2.0](https://github.com/FreeJolan/artifact-center/compare/v0.1.0...v0.2.0) (2026-12-09)
 
 
