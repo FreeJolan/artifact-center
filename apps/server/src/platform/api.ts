@@ -303,6 +303,8 @@ export function createApi(ctx: AppContext) {
       team,
       deleted: c.req.query('deleted') === '1',
       cursor: c.req.query('cursor'),
+      tag: c.req.query('tag') || undefined,
+      q: c.req.query('q') || undefined,
     });
     return c.json({ ok: true, ...result });
   });

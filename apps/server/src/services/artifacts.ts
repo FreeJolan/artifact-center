@@ -3,6 +3,8 @@ import {
   codeLanguage,
   isRoutingMode,
   maybeText,
+  normalizeDescription,
+  normalizeTags,
   normalizeTitle,
   previewKind,
   type RoutingMode,
@@ -16,7 +18,7 @@ import {
   versionFiles,
   versions,
 } from '@artifact-center/db';
-import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { type Principal, requirePublisher } from '../auth/principal';
 import type { AppContext } from '../context';
 import {
@@ -42,6 +44,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export interface ArtifactSummary {
   id: string;
   title: string;
+  description: string;
+  tags: string[];
   kind: 'site' | 'file';
   visibility: Visibility;
   latestVersion: number;
@@ -66,6 +70,8 @@ function summary(
   return {
     id: row.id,
     title: row.title,
+    description: row.description,
+    tags: row.tags,
     kind: row.kind,
     visibility: row.visibility,
     latestVersion: row.latestVersion,
@@ -101,15 +107,39 @@ function cursorOf(row: ArtifactRow): string {
   return Buffer.from(`${row.updatedAt.toISOString()}|${row.id}`).toString('base64url');
 }
 
+/** Matches the words of `q` (all of them) in the title or the description, or `q` as an artifact ID. */
+function searchCondition(q: string | undefined) {
+  const words = (q ?? '').trim().slice(0, 200).split(/\s+/).filter(Boolean).slice(0, 8);
+  if (words.length === 0) return undefined;
+  const like = (word: string) => `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  return or(
+    eq(artifacts.id, words[0]!.toLowerCase()),
+    and(...words.map((word) => or(ilike(artifacts.title, like(word)), ilike(artifacts.description, like(word))))),
+  );
+}
+
 export async function listArtifacts(
   ctx: AppContext,
   principal: Principal,
-  options: { scope: 'mine' | 'shared' | 'team'; team?: string; deleted: boolean; cursor?: string },
+  options: {
+    scope: 'mine' | 'shared' | 'team';
+    team?: string;
+    deleted: boolean;
+    cursor?: string;
+    /** Only artifacts with this tag. */
+    tag?: string;
+    /** Text in the title or the description, or the artifact ID. */
+    q?: string;
+  },
 ) {
   const cursor = parseCursor(options.cursor);
-  const after = cursor
-    ? or(lt(artifacts.updatedAt, cursor.at), and(eq(artifacts.updatedAt, cursor.at), lt(artifacts.id, cursor.id)))
-    : undefined;
+  const after = and(
+    cursor
+      ? or(lt(artifacts.updatedAt, cursor.at), and(eq(artifacts.updatedAt, cursor.at), lt(artifacts.id, cursor.id)))
+      : undefined,
+    options.tag ? sql`${artifacts.tags} @> ARRAY[${options.tag.toLowerCase()}]::text[]` : undefined,
+    searchCondition(options.q),
+  );
   if (options.scope === 'team') {
     const team = options.team ? await teamBySlug(ctx, options.team) : null;
     if (!team || !(await teamRoleOf(ctx, team.id, principal.user.id))) throw teamNotFound(options.team ?? '');
@@ -293,6 +323,8 @@ export async function updateArtifact(ctx: AppContext, principal: Principal, id: 
     if (!title) throw new AppError(400, 'INVALID_TITLE', { en: 'The title cannot be empty.', zh: '标题不能为空。' });
     patch.title = title;
   }
+  if (body.description !== undefined) patch.description = normalizeDescription(body.description ?? '');
+  if (body.tags !== undefined) patch.tags = normalizeTags(body.tags ?? []);
   if (body.routing !== undefined) {
     if (!isRoutingMode(body.routing)) {
       throw new AppError(400, 'INVALID_ROUTING', {
