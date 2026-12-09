@@ -5,7 +5,6 @@ import {
   artifacts,
   blobs,
   cliLogins,
-  comments,
   contentBootstraps,
   deviceCode as deviceCodeTable,
   quotaOverrides,
@@ -44,7 +43,14 @@ import {
   updateShares,
 } from '../services/artifacts';
 import { getPolicy, runCleanupPolicies, setPolicy } from '../services/cleanup';
-import { createThread, deleteComment, listOpenThreads, listThreads, reply, updateComment } from '../services/comments';
+import {
+  createThread,
+  deleteComment,
+  listOpenThreads,
+  listThreads,
+  replyAndNotify,
+  updateComment,
+} from '../services/comments';
 import { createLink, deleteOldLinks, listLinks, revokeLink } from '../services/links';
 import {
   getSettings,
@@ -398,19 +404,7 @@ export function createApi(ctx: AppContext) {
 
   api.post('/comments/:id/replies', async (c) => {
     const principal = await requirePrincipal(ctx, c);
-    const { artifact, root, comment } = await reply(ctx, principal, c.req.param('id'), await readJson(c));
-    // Everyone who wrote in the thread, and the owner.
-    const authors = await ctx.db
-      .selectDistinct({ id: comments.authorId })
-      .from(comments)
-      .where(or(eq(comments.id, root.id), eq(comments.parentId, root.id)));
-    await notify(ctx, {
-      kind: 'comment.replied',
-      actor: principal.user,
-      artifact,
-      comment: { id: comment.id, body: comment.body, quote: root.anchor?.exact },
-      userIds: [...authors.map((row) => row.id), artifact.ownerId],
-    });
+    const { comment } = await replyAndNotify(ctx, principal, c.req.param('id'), await readJson(c));
     return c.json({ ok: true, id: comment.id });
   });
 

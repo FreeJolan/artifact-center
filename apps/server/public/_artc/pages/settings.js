@@ -115,6 +115,8 @@ export async function settingsPage() {
           h('p', {}, t('settings.tokenOnce')),
           h('div', { class: 'command' }, h('code', { class: 'command-text' }, token.key)),
           h('p', { class: 'hint' }, t('settings.tokenUse')),
+          h('p', { class: 'hint' }, t('settings.mcpUse')),
+          h('div', { class: 'command' }, h('code', { class: 'command-text' }, mcpCommand(token.key))),
         ],
         buttons: [{ label: t('copy'), value: null, kind: 'primary' }],
         onOpen: (_box, footer) => footer.querySelector('button')?.addEventListener('click', () => copyText(token.key)),
@@ -262,6 +264,7 @@ export async function settingsPage() {
         { class: 'card' },
         h('h2', { class: 'card-title' }, t('settings.tokens')),
         h('p', { class: 'hint' }, t('settings.tokensHint')),
+        h('p', { class: 'hint' }, t('settings.mcpHint', { url: `${location.origin}/mcp` })),
         tokens,
       ),
       h('section', { class: 'card' }, h('h2', { class: 'card-title' }, t('settings.sessions')), sessions),
@@ -269,6 +272,11 @@ export async function settingsPage() {
     ),
   );
   await Promise.all([loadTokens(), loadSessions()]).catch(showError);
+}
+
+/** The command that connects Claude Code to this instance's MCP server with a token. */
+function mcpCommand(key) {
+  return `claude mcp add --transport http artifact-center ${location.origin}/mcp --header "Authorization: Bearer ${key}"`;
 }
 
 const KINDS = ['share.added', 'comment.created', 'comment.replied', 'team.invited', 'cleanup.trashed'];

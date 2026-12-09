@@ -6,6 +6,7 @@ import { escapeHtml } from '../gateway/pages';
 import { type Env, handleError, requestContext } from '../lib/http';
 import { themeStylesheet } from '../services/theme';
 import { createApi, cronRoutes } from './api';
+import { mcpRoutes } from './mcp';
 import { openArtifact } from './open';
 import { skillRoutes } from './skill';
 
@@ -97,6 +98,7 @@ export function createPlatform(ctx: AppContext) {
   app.route('/api/v1', createApi(ctx));
   app.route('/', skillRoutes(ctx, ctx.skillRoot));
   app.route('/api/cron', cronRoutes(ctx));
+  app.route('/mcp', mcpRoutes(ctx));
   app.get('/theme.css', async (c) => {
     const principal = await getPrincipal(ctx, c.req.raw.headers).catch(() => null);
     return themeStylesheet(
