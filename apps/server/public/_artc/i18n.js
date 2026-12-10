@@ -21,6 +21,7 @@ const en = {
   'nav.signIn': 'Sign in',
   'nav.privacy': 'Privacy policy',
   'nav.signOut': 'Sign out',
+  'nav.help': 'Help',
 
   'notFound.title': 'Page not found',
   'notFound.body': 'There is nothing at this address.',
@@ -35,6 +36,7 @@ const en = {
   'landing.step3': 'Open the link',
   'landing.step3Body':
     'Your agent replies with a link. The first time, it also asks you to confirm the sign-in in your browser.',
+  'landing.guide': 'Read the guide',
 
   'kind.site': 'SITE',
   'kind.file': 'FILE',
@@ -554,6 +556,7 @@ const zh = {
   'nav.signIn': '登录',
   'nav.privacy': '隐私政策',
   'nav.signOut': '退出登录',
+  'nav.help': '帮助',
 
   'notFound.title': '页面不存在',
   'notFound.body': '这个地址上没有内容。',
@@ -567,6 +570,7 @@ const zh = {
   'landing.prompt': '“做一个 Hello World 的 HTML 页面，发布到 Artifact Center。”',
   'landing.step3': '打开链接',
   'landing.step3Body': 'Agent 会回复一个链接。第一次使用时，它还会请你在浏览器里确认登录。',
+  'landing.guide': '查看帮助文档',
 
   'kind.site': '站点',
   'kind.file': '文件',

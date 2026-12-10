@@ -17,6 +17,7 @@ Your agent runs one command; the link stays the same when it publishes an update
 - **Find and tidy up.** Descriptions, tags and search; access logs that show who opened an artifact; cleanup rules for old versions, unused artifacts and the trash; storage limits per person and per team; statistics for administrators.
 - **Previews.** Sites and pages run in the viewer; Markdown, code, JSON, CSV, text, PDF, images, audio, video and ZIP listings are shown in the browser.
 - **Safe by design.** A separate origin per artifact, one-time tokens for private access, credential scanning on upload, and an allowlist for who can sign in.
+- **A guide on every instance.** `/help` explains installing the skill, publishing, sharing, comments, teams and cleanup in English and Chinese, with the instance's own address, sign-in methods and limits.
 - **Make it yours.** Color themes for the web app, versions of an artifact in other languages at the same link, custom domains for public artifacts, and [buckets of a team's own](docs/own-buckets.md).
 - **Runs anywhere.** Vercel with Postgres and S3-compatible storage, or one Docker container.
 

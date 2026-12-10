@@ -6,6 +6,7 @@ import { escapeHtml } from '../gateway/pages';
 import { type Env, handleError, requestContext } from '../lib/http';
 import { themeStylesheet } from '../services/theme';
 import { createApi, cronRoutes } from './api';
+import { serveHelp } from './help';
 import { mcpRoutes } from './mcp';
 import { openArtifact } from './open';
 import { servePrivacy } from './privacy';
@@ -111,6 +112,9 @@ export function createPlatform(ctx: AppContext) {
   app.get('/open/:id', (c) => openArtifact(ctx, c, 'open'));
   app.get('/embed/:id', (c) => openArtifact(ctx, c, 'embed'));
   app.get('/privacy', (c) => servePrivacy(ctx, c));
+  app.get('/help', (c) => serveHelp(ctx, c, ''));
+  app.get('/help/', (c) => c.redirect('/help', 301));
+  app.get('/help/:page{[a-z-]+}', (c) => serveHelp(ctx, c, c.req.param('page')));
   for (const path of WEB_PATHS) {
     app.get(path, (c) => c.html(webShell(ctx, c.get('locale')), 200, { 'Cache-Control': 'no-cache' }));
   }
