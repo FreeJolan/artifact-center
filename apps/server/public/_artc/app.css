@@ -649,8 +649,10 @@ pre {
   font-weight: 700;
   font-size: 13px;
 }
-.landing > .button {
-  justify-self: start;
+.landing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 .empty {
   max-width: 560px;

@@ -8,6 +8,7 @@ import type { AppContext } from '../context';
 import { escapeHtml } from '../gateway/pages';
 import type { Env } from '../lib/http';
 import { getInstanceSettings } from '../services/quotas';
+import { both, inline, joinList } from './markup';
 
 const REPOSITORY = 'https://github.com/FreeJolan/artifact-center';
 const GOOGLE_POLICY = 'https://developers.google.com/terms/api-services-user-data-policy';
@@ -20,25 +21,7 @@ interface Section {
   blocks: Block[];
 }
 
-const both = (en: string, zh: string): Messages => ({ en, zh });
-
-function joinList(items: string[], locale: Locale): string {
-  if (locale === 'zh') return items.join('、');
-  if (items.length < 2) return items.join('');
-  return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
-}
-
-/** Escapes text, then turns `**bold**` and `[label](href)` into markup. Hrefs are http(s), mailto or same-site. */
-function inline(text: string): string {
-  return escapeHtml(text)
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:|\/)[^)\s]*)\)/g, (_, label: string, href: string) => {
-      const external = /^https?:/.test(href);
-      return `<a href="${href}"${external ? ' rel="noopener"' : ''}>${label}</a>`;
-    });
-}
-
-function signInMethods(config: Config): Messages[] {
+export function signInMethods(config: Config): Messages[] {
   const methods: Messages[] = [];
   if (config.github) methods.push(both('GitHub', 'GitHub'));
   if (config.google) methods.push(both('Google', 'Google'));

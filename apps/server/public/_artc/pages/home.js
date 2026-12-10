@@ -59,7 +59,12 @@ function landing() {
         h('li', {}, h('strong', {}, t('landing.step2')), h('p', { class: 'quote' }, t('landing.prompt'))),
         h('li', {}, h('strong', {}, t('landing.step3')), h('p', { class: 'muted' }, t('landing.step3Body'))),
       ),
-      h('a', { class: 'button button-primary', href: signInUrl('/') }, t('nav.signIn')),
+      h(
+        'div',
+        { class: 'landing-actions' },
+        h('a', { class: 'button button-primary', href: signInUrl('/') }, t('nav.signIn')),
+        h('a', { class: 'button', href: '/help' }, t('landing.guide')),
+      ),
     ),
   );
 }
@@ -375,6 +380,7 @@ function emptyState(scope, deleted, team) {
     h('p', { class: 'muted' }, t('empty.mine.body')),
     commandBox(installCommand()),
     h('p', { class: 'quote' }, t('landing.prompt')),
+    h('a', { class: 'button', href: '/help' }, t('landing.guide')),
   );
 }
 

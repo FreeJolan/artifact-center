@@ -135,11 +135,28 @@ export function header(active) {
       ),
       nav,
       h('div', { class: 'topbar-spacer' }),
+      helpLink(),
       user ? bell(active) : null,
       user
         ? accountMenu(user)
         : h('a', { class: 'button button-primary button-small', href: signInUrl() }, t('nav.signIn')),
     ),
+  );
+}
+
+// The guide at /help, in a new tab so the page at hand stays where it is.
+function helpLink() {
+  return h(
+    'a',
+    {
+      class: 'icon-button',
+      href: '/help',
+      target: '_blank',
+      rel: 'noopener',
+      'aria-label': t('nav.help'),
+      title: t('nav.help'),
+    },
+    icon('help'),
   );
 }
 
