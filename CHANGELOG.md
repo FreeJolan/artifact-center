@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/FreeJolan/artifact-center/compare/v0.2.1...v0.3.0) (2026-12-10)
+
+
+### Features
+
+* a privacy policy for each instance, and no stored sign-in tokens ([#48](https://github.com/FreeJolan/artifact-center/issues/48)) ([a08f306](https://github.com/FreeJolan/artifact-center/commit/a08f306f3fe24d10f3c7df8f67875aae6b5918ee))
+
 ## [0.2.1](https://github.com/FreeJolan/artifact-center/compare/v0.2.0...v0.2.1) (2026-12-09)
 
 
