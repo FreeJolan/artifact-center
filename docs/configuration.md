@@ -41,6 +41,17 @@ Configure at least one method.
 
 Only verified email addresses can sign in.
 
+With Google, the OAuth consent screen starts in testing, where only the test users you list can sign in. To open it to everyone, publish the app on the Audience page of the Google Auth Platform; Google asks for a home page (`APP_URL`) and a privacy policy (`APP_URL/privacy`, see [Privacy policy](#privacy-policy)) on an authorized domain. Since Artifact Center asks only for the basic profile (the `openid`, `email` and `profile` scopes), publishing needs no review by Google.
+
+## Privacy policy
+
+`APP_URL/privacy` is a privacy policy generated from this configuration and the instance settings: the sign-in methods, the providers it can tell (hosting on Vercel, a Neon database, Cloudflare R2 or Amazon S3 storage, Resend), and how long data is kept. The sign-in page and the account menu link to it. Read it before you open the instance to others, and replace it with your own if it does not describe how you run the instance.
+
+| Variable | Description |
+| --- | --- |
+| `PRIVACY_CONTACT` | Where people send privacy questions and requests: an email address or an http(s) URL. Without it, the policy asks people to contact the administrators. |
+| `PRIVACY_POLICY_URL` | Your own privacy policy. `APP_URL/privacy` redirects there instead of showing the built-in one. |
+
 ## Who can use the instance
 
 | Variable | Description |

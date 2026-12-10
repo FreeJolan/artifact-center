@@ -19,6 +19,7 @@ const en = {
   'nav.settings': 'Settings',
   'nav.admin': 'Administration',
   'nav.signIn': 'Sign in',
+  'nav.privacy': 'Privacy policy',
   'nav.signOut': 'Sign out',
 
   'notFound.title': 'Page not found',
@@ -344,6 +345,7 @@ const en = {
   'login.emailSend': 'Send link',
   'login.emailSent': 'If {email} may sign in, a link is on its way. It works once and expires in 10 minutes.',
   'login.invited': 'This instance is open to invited people and to people someone shared an artifact with.',
+  'login.privacy': 'Privacy policy',
   'login.noMethods': 'No sign-in method is configured on this instance. Ask its administrator.',
   'login.error.notAllowed':
     'This instance is open to invited people only. Ask an administrator to add your email address.',
@@ -550,6 +552,7 @@ const zh = {
   'nav.settings': '设置',
   'nav.admin': '管理',
   'nav.signIn': '登录',
+  'nav.privacy': '隐私政策',
   'nav.signOut': '退出登录',
 
   'notFound.title': '页面不存在',
@@ -863,6 +866,7 @@ const zh = {
   'login.emailSend': '发送链接',
   'login.emailSent': '如果 {email} 可以登录，链接已经发出。链接只能用一次，10 分钟内有效。',
   'login.invited': '这个实例只对受邀的人、以及被分享了产物的人开放。',
+  'login.privacy': '隐私政策',
   'login.noMethods': '这个实例还没有配置登录方式，请联系管理员。',
   'login.error.notAllowed': '这个实例只对受邀的人开放。请联系管理员添加你的邮箱。',
   'login.error.unverified': '你的邮箱在这个登录方式里还没有验证。请先去那里验证，或者换一种登录方式。',

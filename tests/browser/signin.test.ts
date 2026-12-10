@@ -40,3 +40,21 @@ it('signs in with the single sign-on button', async () => {
   expect(me.user).toMatchObject({ email: 'dana@team.example', role: 'member' });
   await context.close();
 });
+
+it('links to the privacy policy from the sign-in page and the account menu', async () => {
+  const context = await s.context();
+  const page = await context.newPage();
+  await page.goto(`${s.appUrl}/login`);
+  await page.click('a:has-text("Privacy policy")');
+  await page.waitForURL(`${s.appUrl}/privacy`);
+  expect(await page.textContent('h1')).toBe('Privacy policy');
+  expect(await page.textContent('main')).toContain('Test SSO');
+
+  await page.goto(`${s.appUrl}/login`);
+  await page.click('button:has-text("Continue with Test SSO")');
+  await page.waitForURL(`${s.appUrl}/`);
+  await page.click('.account-button');
+  await page.click('[role="menuitem"]:has-text("Privacy policy")');
+  await page.waitForURL(`${s.appUrl}/privacy`);
+  await context.close();
+});
