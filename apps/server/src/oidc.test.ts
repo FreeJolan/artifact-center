@@ -1,5 +1,7 @@
 // Sign-in through an OpenID Connect provider, end to end against a mock provider (discovery, authorization, token
 // and userinfo endpoints), and the GitHub and Google redirects.
+import { account } from '@artifact-center/db';
+import { eq } from 'drizzle-orm';
 import { OAuth2Server } from 'oauth2-mock-server';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cookieFrom, createHarness, type Harness, signIn } from './testing';
@@ -86,6 +88,13 @@ describe('OpenID Connect sign-in', () => {
     const byOidc = await oidcSignIn('carol@team.example');
     expect(byOidc.session).toBeTruthy();
     expect((await me(byOidc.session!)).id).toBe(first.id);
+  });
+
+  it("keeps the provider's account ID but none of its tokens, on the first sign-in and later ones", async () => {
+    for (let i = 0; i < 2; i += 1) expect((await oidcSignIn('dave@team.example')).session).toBeTruthy();
+    const rows = await h.ctx.db.select().from(account).where(eq(account.accountId, 'sub-dave@team.example'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ providerId: 'oidc', accessToken: null, refreshToken: null, idToken: null });
   });
 });
 

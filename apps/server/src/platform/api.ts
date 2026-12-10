@@ -1089,7 +1089,13 @@ export async function runHourlyCleanup(ctx: AppContext) {
     .delete(contentBootstraps)
     .where(lt(contentBootstraps.expiresAt, now))
     .returning({ id: contentBootstraps.id });
-  // Sign-in context is kept while its CLI session exists.
+  // Expired sessions go, with the address and user agent they recorded (the privacy policy promises it); then the
+  // sign-in context of CLI sessions, which is kept while its session exists. Better Auth judges expiry by the wall
+  // clock, so this does too.
+  const sessions = await ctx.db
+    .delete(sessionTable)
+    .where(lt(sessionTable.expiresAt, new Date()))
+    .returning({ id: sessionTable.id });
   const logins = await ctx.db
     .delete(cliLogins)
     .where(
@@ -1111,6 +1117,7 @@ export async function runHourlyCleanup(ctx: AppContext) {
     uploads: removedUploads,
     objects,
     bootstraps: bootstraps.length,
+    sessions: sessions.length,
     cliLogins: logins.length,
     links,
     digest,

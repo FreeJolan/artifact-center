@@ -124,6 +124,8 @@ export async function loginPage() {
       emailForm,
       !buttons.length && !emailForm ? h('p', { class: 'notice' }, t('login.noMethods')) : null,
       h('p', { class: 'auth-footnote muted' }, t('login.invited')),
+      // A server-rendered page, or a redirect to the operator's own policy (PRIVACY_POLICY_URL).
+      h('p', { class: 'auth-footnote' }, h('a', { href: '/privacy' }, t('login.privacy'))),
     ),
   );
 }

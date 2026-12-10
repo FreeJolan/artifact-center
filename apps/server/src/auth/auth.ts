@@ -13,6 +13,8 @@ import { normalizeEmail, roleForEmail } from './roles';
 export const CLI_CLIENT_ID = 'artifact-center-cli';
 export const API_KEY_PREFIX = 'artc_';
 const DAY = 24 * 60 * 60;
+/** Token fields of a provider account, cleared before every write. */
+const NO_PROVIDER_TOKENS = { accessToken: null, refreshToken: null, idToken: null } as const;
 
 export interface AuthDeps {
   config: Config;
@@ -108,6 +110,12 @@ export function createAuth({ config, db, sendEmail }: AuthDeps) {
             return { data: { ...data, email, role, roleSource: 'auto' } };
           },
         },
+      },
+      // Sign-in providers' tokens are only needed during the sign-in itself (to read the profile), and the instance
+      // never calls a provider's API afterwards, so they are not stored (the privacy policy says so).
+      account: {
+        create: { before: async (account) => ({ data: { ...account, ...NO_PROVIDER_TOKENS } }) },
+        update: { before: async (account) => ({ data: { ...account, ...NO_PROVIDER_TOKENS } }) },
       },
       session: {
         create: {

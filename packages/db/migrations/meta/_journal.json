@@ -113,6 +113,13 @@
       "when": 1796838431052,
       "tag": "0015_domain_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796875410536,
+      "tag": "0016_drop_provider_tokens",
+      "breakpoints": true
     }
   ]
 }

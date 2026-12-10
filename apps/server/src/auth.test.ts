@@ -1,4 +1,7 @@
+import { cliLogins, session } from '@artifact-center/db';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runHourlyCleanup } from './platform/api';
 import { APP, cliToken, createHarness, type Harness, signIn } from './testing';
 
 let h: Harness;
@@ -47,5 +50,27 @@ describe('sign-in', () => {
     });
     expect(logout.ok).toBe(true);
     expect((await me({ authorization: `Bearer ${token}` })).user).toBeNull();
+  });
+});
+
+describe('sessions', () => {
+  it('are deleted with their sign-in details once they expire', async () => {
+    const web = await signIn(h, 'expiring@team.example');
+    await cliToken(h, web);
+    const userId = (await me({ cookie: web })).user.id;
+    const mine = () => h.ctx.db.select({ id: session.id }).from(session).where(eq(session.userId, userId));
+    expect(await mine()).toHaveLength(2);
+    expect(await h.ctx.db.select().from(cliLogins).where(eq(cliLogins.userId, userId))).toHaveLength(1);
+
+    await runHourlyCleanup(h.ctx);
+    expect(await mine()).toHaveLength(2);
+    await h.ctx.db
+      .update(session)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(session.userId, userId));
+    const cleaned = await runHourlyCleanup(h.ctx);
+    expect(cleaned).toMatchObject({ sessions: 2, cliLogins: 1 });
+    expect(await mine()).toEqual([]);
+    expect(await h.ctx.db.select().from(cliLogins).where(eq(cliLogins.userId, userId))).toEqual([]);
   });
 });

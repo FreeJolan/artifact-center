@@ -8,6 +8,7 @@ import { themeStylesheet } from '../services/theme';
 import { createApi, cronRoutes } from './api';
 import { mcpRoutes } from './mcp';
 import { openArtifact } from './open';
+import { servePrivacy } from './privacy';
 import { skillRoutes } from './skill';
 
 /** Avatar hosts of the built-in sign-in providers. */
@@ -109,6 +110,7 @@ export function createPlatform(ctx: AppContext) {
   });
   app.get('/open/:id', (c) => openArtifact(ctx, c, 'open'));
   app.get('/embed/:id', (c) => openArtifact(ctx, c, 'embed'));
+  app.get('/privacy', (c) => servePrivacy(ctx, c));
   for (const path of WEB_PATHS) {
     app.get(path, (c) => c.html(webShell(ctx, c.get('locale')), 200, { 'Cache-Control': 'no-cache' }));
   }

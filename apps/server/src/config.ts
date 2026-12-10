@@ -52,6 +52,14 @@ export interface Config {
   customDomains: { target: string } | null;
   /** On Vercel: lets the app add custom domains to its own project (it issues their certificates). */
   vercel: { token: string; projectId: string; teamId: string | null } | null;
+  privacy: {
+    /** The operator's own privacy policy (PRIVACY_POLICY_URL); `/privacy` redirects there instead of the built-in one. */
+    policyUrl: string | null;
+    /** Where people send privacy questions and requests (PRIVACY_CONTACT): an email address or a URL. */
+    contact: { kind: 'email' | 'url'; value: string } | null;
+    /** The hosting provider, when the platform tells (Vercel sets `VERCEL`). Named in the built-in policy. */
+    hosting: string | null;
+  };
 }
 
 export class ConfigError extends Error {
@@ -227,6 +235,32 @@ export function loadConfig(env: Env = process.env): Config {
       ? { token: env.VERCEL_DOMAINS_TOKEN, projectId: env.VERCEL_PROJECT_ID, teamId: env.VERCEL_TEAM_ID || null }
       : null;
 
+  let policyUrl: string | null = null;
+  const policyRaw = env.PRIVACY_POLICY_URL?.trim();
+  if (policyRaw) {
+    try {
+      const url = new URL(policyRaw);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('scheme');
+      policyUrl = url.href;
+    } catch {
+      problems.push('PRIVACY_POLICY_URL must be an http(s) URL.');
+    }
+  }
+  let contact: Config['privacy']['contact'] = null;
+  const contactRaw = env.PRIVACY_CONTACT?.trim();
+  if (contactRaw) {
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactRaw)) contact = { kind: 'email', value: contactRaw };
+    else {
+      try {
+        const url = new URL(contactRaw);
+        if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('scheme');
+        contact = { kind: 'url', value: url.href };
+      } catch {
+        problems.push('PRIVACY_CONTACT must be an email address or an http(s) URL.');
+      }
+    }
+  }
+
   if (problems.length > 0) throw new ConfigError(problems);
 
   return {
@@ -255,5 +289,6 @@ export function loadConfig(env: Env = process.env): Config {
     accessLogDays,
     customDomains,
     vercel,
+    privacy: { policyUrl, contact, hosting: env.VERCEL ? 'Vercel' : null },
   };
 }

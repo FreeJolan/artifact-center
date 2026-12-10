@@ -99,6 +99,7 @@ function accountMenu(user) {
     ),
     item(t('nav.settings'), () => navigate('/settings')),
     user.role === 'admin' ? item(t('nav.admin'), () => navigate('/admin')) : null,
+    item(t('nav.privacy'), () => location.assign('/privacy')),
     item(t('nav.signOut'), signOut),
   ]);
   const wrapper = h('div', { class: 'account' }, button, menu);
