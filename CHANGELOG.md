@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/FreeJolan/artifact-center/compare/v0.3.0...v0.4.0) (2026-12-10)
+
+
+### Features
+
+* a guide for each instance at /help ([#50](https://github.com/FreeJolan/artifact-center/issues/50)) ([728bbbe](https://github.com/FreeJolan/artifact-center/commit/728bbbe48f0fe526a83824b4368adbfd5d3d3fc0))
+
 ## [0.3.0](https://github.com/FreeJolan/artifact-center/compare/v0.2.1...v0.3.0) (2026-12-10)
 
 
