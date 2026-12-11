@@ -26,6 +26,10 @@ const VALUE_FLAGS = new Set([
   '--tag',
   '--search',
   '--lang',
+  '--rename',
+  '--to',
+  '--add',
+  '--remove',
 ]);
 const BOOLEAN_FLAGS = new Set([
   '--link',
@@ -38,18 +42,23 @@ const BOOLEAN_FLAGS = new Set([
   '--shared',
   '--all',
   '--purge',
+  '--untagged',
   '--help',
   '--version',
 ]);
 
 export interface ParsedArgs {
   positional: string[];
+  /** The last value of each option. */
   options: Record<string, string | boolean>;
+  /** Every value of each option that takes one, in order (`--tag a --tag b`). */
+  lists: Record<string, string[]>;
 }
 
 export function parseArgs(argv: string[]): ParsedArgs {
   const positional: string[] = [];
   const options: Record<string, string | boolean> = {};
+  const lists: Record<string, string[]> = {};
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]!;
     if (token === '-h') {
@@ -82,8 +91,21 @@ export function parseArgs(argv: string[]): ParsedArgs {
     }
     if (inline === undefined) index += 1;
     options[key] = value;
+    lists[key] = [...(lists[key] ?? []), value];
   }
-  return { positional, options };
+  return { positional, options, lists };
+}
+
+/** Tags from repeated or comma-separated options (`--tag a --tag b,c`), without `#` and empty ones. */
+export function splitTags(values: string[] | undefined): string[] {
+  return [
+    ...new Set(
+      (values ?? [])
+        .flatMap((value) => value.split(/[,，\s]+/))
+        .map((tag) => tag.trim().replace(/^#/, '').toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 export function splitEmails(value: string): string[] {

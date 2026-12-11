@@ -80,6 +80,7 @@ import { abandonUpload, completeUpload, createUpload, hashToken, putBlob } from 
 import { getInstanceSettings, setInstanceSettings, setOverride, storageOf } from '../services/quotas';
 import { reclaimStorage } from '../services/reclaim';
 import { instanceStats } from '../services/stats';
+import { editTagsBulk, removeTag, renameTag, tagsInUse } from '../services/tags';
 import {
   changeRole,
   createTeam,
@@ -309,19 +310,52 @@ export function createApi(ctx: AppContext) {
   });
 
   // ---------- Artifacts ----------
-  api.get('/artifacts', async (c) => {
-    const principal = await requirePrincipal(ctx, c);
+  /** The list a request asks for: `team=<slug>`, `scope=shared`, or the personal space; `deleted=1` for the trash. */
+  const listOf = (c: Context) => {
     const team = c.req.query('team');
-    const scope = team ? 'team' : c.req.query('scope') === 'shared' ? 'shared' : 'mine';
-    const result = await listArtifacts(ctx, principal, {
-      scope,
+    return {
+      scope: team ? ('team' as const) : c.req.query('scope') === 'shared' ? ('shared' as const) : ('mine' as const),
       team,
       deleted: c.req.query('deleted') === '1',
-      cursor: c.req.query('cursor'),
-      tag: c.req.query('tag') || undefined,
+      // Repeated `tag=`: artifacts with all of them.
+      tags: (c.req.queries('tag') ?? []).filter(Boolean).slice(0, 10),
       q: c.req.query('q') || undefined,
+    };
+  };
+
+  api.get('/artifacts', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    const result = await listArtifacts(ctx, principal, {
+      ...listOf(c),
+      cursor: c.req.query('cursor'),
+      untagged: c.req.query('untagged') === '1',
     });
     return c.json({ ok: true, ...result });
+  });
+
+  // Adds and removes tags on many artifacts at once; each one is checked and reported on its own.
+  api.post('/artifacts/tags', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await editTagsBulk(ctx, principal, await readJson(c), c.get('locale')));
+  });
+
+  // ---------- Tags ----------
+  // The tags in use in a list, with counts; `per=<n>` adds each tag's latest artifacts (the list grouped by tag).
+  api.get('/tags', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    const per = Number(c.req.query('per') ?? 0);
+    return c.json({ ok: true, ...(await tagsInUse(ctx, principal, { ...listOf(c), per })) });
+  });
+
+  // Renaming or removing a tag changes every artifact that has it in the spaces the person manages.
+  api.post('/tags/rename', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await renameTag(ctx, principal, await readJson(c)));
+  });
+
+  api.post('/tags/remove', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await removeTag(ctx, principal, await readJson(c)));
   });
 
   api.get('/artifacts/:id', async (c) => {

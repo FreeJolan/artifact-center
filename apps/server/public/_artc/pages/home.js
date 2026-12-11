@@ -1,3 +1,4 @@
+import { fileType } from '../file-types.js';
 import { t } from '../i18n.js';
 import {
   ApiError,
@@ -18,6 +19,16 @@ import {
   toast,
 } from '../lib.js';
 import { render, signInUrl, state } from '../shell.js';
+import {
+  firstWithPicked,
+  normalizeTagList,
+  refineOptions,
+  shownTags,
+  TOP_TAGS,
+  tagsOfItems,
+  tagTone,
+  timeGroup,
+} from '../tags.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -69,17 +80,287 @@ function landing() {
   );
 }
 
-function kindLabel(item) {
-  if (item.kind === 'site') return t('kind.site');
-  const name = item.title ?? '';
-  const ext = /\.([a-z0-9]{1,6})$/i.exec(item.file?.path ?? name)?.[1];
-  return ext ? ext.toUpperCase() : t('kind.file');
+const VIEWS = ['compact', 'comfortable', 'grid'];
+const GROUPINGS = ['time', 'tag'];
+const VIEW_KEY = 'artc.listView';
+const GROUP_KEY = 'artc.listGroup';
+/** Grid cards are at least this wide, this far apart (app.css: .list.view-grid). */
+const CARD_MIN = 220;
+const CARD_GAP = 14;
+const ARTIFACT_ID_RE = /^[0-9a-hjkmnp-tv-z]{12}$/;
+
+function loadChoice(key, allowed, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    return allowed.includes(value) ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveChoice(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Only this page keeps the choice then.
+  }
+}
+
+/** A tag's colored dot: the same color for the same tag everywhere. */
+function tagDot(tag) {
+  return h('span', { class: `tag-dot tone-${tagTone(tag)}`, 'aria-hidden': 'true' });
+}
+
+/** The type of an artifact (HTML, PDF, MD…) in the color of its kind. `size`: 'text', '' or 'large'. */
+function typeBadge(item, size = '') {
+  const type = fileType(item);
+  return h(
+    'span',
+    {
+      class: `ftype t-${type.group}${size ? ` ftype-${size}` : ''}`,
+      title: item.kind === 'site' ? t('kind.siteTitle') : type.name || type.label,
+    },
+    type.label,
+  );
 }
 
 export function visibilityChip(item) {
   if (item.blocked) return h('span', { class: 'chip chip-danger' }, t('visibility.blocked'));
   if (item.visibility === 'link') return h('span', { class: 'chip chip-link' }, icon('globe'), t('visibility.link'));
   return h('span', { class: 'chip' }, icon('lock'), t('visibility.private'));
+}
+
+/** A row's tags, without the ones the list is filtered by. Clicking one shows only it. `limit`: the rest are "+N". */
+function tagChips(tags, { hide = [], limit = Number.POSITIVE_INFINITY, onTag }) {
+  const shown = shownTags(tags, hide);
+  if (shown.length === 0) return null;
+  const rest = shown.slice(limit);
+  return h(
+    'span',
+    { class: 'row-tags' },
+    shown.slice(0, limit).map((tag) =>
+      h(
+        'button',
+        {
+          class: 'tag-chip',
+          type: 'button',
+          title: t('tags.filterBy', { tag }),
+          onclick: (event) => {
+            event.stopPropagation();
+            onTag(tag);
+          },
+        },
+        tagDot(tag),
+        h('span', { class: 'tag-name' }, tag),
+      ),
+    ),
+    rest.length > 0 ? h('span', { class: 'tag-more', title: rest.join(', ') }, `+${rest.length}`) : null,
+  );
+}
+
+/** A button that opens a menu under it. The menu closes on a choice, a click elsewhere, or Escape. */
+function dropdown(trigger, build, { label, align = 'start' } = {}) {
+  const wrapper = h('span', { class: 'dropdown' }, trigger);
+  let menu = null;
+  const close = () => {
+    if (!menu) return;
+    menu.remove();
+    menu = null;
+    trigger.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('mousedown', outside);
+    document.removeEventListener('keydown', onKey, true);
+  };
+  const outside = (event) => {
+    if (!wrapper.contains(event.target)) close();
+  };
+  const onKey = (event) => {
+    if (event.key !== 'Escape') return;
+    // Escape closes the menu only, not what the page would do with it.
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+    trigger.focus();
+  };
+  trigger.setAttribute('aria-haspopup', 'menu');
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (menu) {
+      close();
+      return;
+    }
+    menu = h('div', { class: `menu menu-${align}`, role: 'menu', 'aria-label': label }, build(close));
+    wrapper.append(menu);
+    trigger.setAttribute('aria-expanded', 'true');
+    document.addEventListener('mousedown', outside);
+    document.addEventListener('keydown', onKey, true);
+    (menu.querySelector('input') ?? menu.querySelector('.menu-item'))?.focus();
+  });
+  return wrapper;
+}
+
+function menuItem({ label, count, dot, onClick, close }) {
+  return h(
+    'button',
+    {
+      class: 'menu-item',
+      type: 'button',
+      role: 'menuitem',
+      onclick: () => {
+        close?.();
+        onClick();
+      },
+    },
+    dot ? tagDot(dot) : null,
+    h('span', { class: 'menu-text' }, label),
+    count === undefined ? null : h('span', { class: 'menu-count' }, String(count)),
+  );
+}
+
+/** Up and down arrows move between the items of a menu; up from the first goes back to `input`. */
+function arrowKeys(options, input) {
+  options.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const items = [...options.querySelectorAll('.menu-item')];
+    const index = items.indexOf(document.activeElement);
+    if (event.key === 'ArrowUp' && index <= 0) input?.focus();
+    else items[Math.min(items.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1))]?.focus();
+  });
+}
+
+/** Buttons of which one is on, such as the display modes. Options with an icon show only it, named in a tooltip. */
+function segmented(options, value, onChange, label) {
+  return h(
+    'div',
+    { class: 'seg', role: 'group', 'aria-label': label },
+    options.map((option) =>
+      h(
+        'button',
+        {
+          class: `seg-button${option.value === value ? ' is-active' : ''}`,
+          type: 'button',
+          'aria-pressed': String(option.value === value),
+          title: option.icon ? option.label : null,
+          'aria-label': option.icon ? option.label : null,
+          onclick: () => option.value !== value && onChange(option.value),
+        },
+        option.icon ? icon(option.icon) : option.label,
+      ),
+    ),
+  );
+}
+
+function filterChip({ label, count, active = false, dot, onclick, extra = '' }) {
+  return h(
+    'button',
+    {
+      class: `filter-chip${active ? ' is-active' : ''}${extra ? ` ${extra}` : ''}`,
+      type: 'button',
+      'aria-pressed': String(active),
+      onclick,
+    },
+    dot ? tagDot(dot) : null,
+    h('span', { class: 'chip-name' }, label),
+    count === undefined ? null : h('span', { class: 'chip-count' }, String(count)),
+  );
+}
+
+/**
+ * One artifact in the list. `view`: compact (one line), comfortable (title, description and tags) or grid (a card).
+ * `hide`: tags not repeated in the row. With `pick`, a checkbox over the type badge selects it for bulk changes.
+ */
+function artifactRow(item, { view, hide, owner, selected, pick, onSelect, onTag }) {
+  const box = pick
+    ? h('input', {
+        type: 'checkbox',
+        class: 'pick-box',
+        checked: pick.checked,
+        'aria-label': t('pick.select', { title: item.title }),
+        onclick: (event) => {
+          event.stopPropagation();
+          pick.onChange(event.currentTarget.checked, event.shiftKey);
+        },
+      })
+    : null;
+  const title = h(
+    'button',
+    {
+      class: 'row-title',
+      type: 'button',
+      onclick: (event) => {
+        event.stopPropagation();
+        onSelect();
+      },
+    },
+    item.title,
+  );
+  const time = h(
+    'time',
+    { class: 'row-meta row-time', datetime: item.updatedAt, title: formatDateTime(item.updatedAt) },
+    formatTime(item.updatedAt),
+  );
+  const by =
+    owner && item.owner
+      ? h('span', { class: 'row-sub' }, t('list.by', { name: item.owner.name || item.owner.email }))
+      : null;
+  // Private is the usual case: compact rows and cards only point out the others.
+  const notPrivate = item.blocked || item.visibility !== 'private' ? visibilityChip(item) : null;
+  const row = h('div', {
+    class: `row${selected ? ' is-selected' : ''}${pick?.checked ? ' is-picked' : ''}`,
+    role: 'listitem',
+    dataset: { id: item.id },
+    onclick: (event) => {
+      if (event.target instanceof Element && event.target.closest('.pick-box, .card-pick, .tag-chip, a')) return;
+      onSelect();
+    },
+  });
+  if (view === 'grid') {
+    const type = fileType(item);
+    return fill(
+      row,
+      h(
+        'div',
+        { class: 'card-thumb' },
+        typeBadge(item, 'large'),
+        type.name && type.name !== item.title ? h('span', { class: 'card-file' }, type.name) : null,
+      ),
+      box ? h('span', { class: 'card-pick' }, box) : null,
+      h(
+        'div',
+        { class: 'card-body' },
+        title,
+        by,
+        h('div', { class: 'card-meta' }, tagChips(item.tags, { hide, limit: 2, onTag }), notPrivate, time),
+      ),
+    );
+  }
+  const lead = h('span', { class: 'pick' }, typeBadge(item, view === 'compact' ? 'text' : ''), box);
+  if (view === 'compact') {
+    return fill(
+      row,
+      lead,
+      title,
+      tagChips(item.tags, { hide, limit: 2, onTag }) ?? h('span', { class: 'row-tags' }),
+      notPrivate,
+      time,
+    );
+  }
+  return fill(
+    row,
+    lead,
+    h(
+      'span',
+      { class: 'row-main' },
+      title,
+      item.description ? h('span', { class: 'row-sub row-desc' }, item.description) : null,
+      by,
+      tagChips(item.tags, { hide, onTag }),
+    ),
+    visibilityChip(item),
+    h('span', { class: 'row-meta' }, `v${item.latestVersion}`),
+    time,
+  );
 }
 
 export async function homePage(scope, teamSlug = null) {
@@ -105,6 +386,28 @@ export async function homePage(scope, teamSlug = null) {
   const basePath = scope === 'team' ? `/teams/${teamSlug}` : '/';
   const params = new URLSearchParams(location.search);
   const showDeleted = manager && scope !== 'shared' && params.get('deleted') === '1';
+  // The tag filter in the address: the first tag was picked in the tag bar, the others in its second row.
+  const urlTags = normalizeTagList(params.getAll('tag'));
+  const untagged = urlTags.length === 0 && params.get('untagged') === '1';
+  // People who manage this list's artifacts select them to change their tags, and rename or remove tags.
+  const tidy = Boolean(manager) && scope !== 'shared' && !showDeleted;
+  const model = {
+    items: [],
+    nextCursor: null,
+    /** In the grouped view: the tags with their latest artifacts (GET /tags?per=). */
+    groups: null,
+    /** The tags of the whole list, and those among the artifacts with the tags filtered by. */
+    tagBar: null,
+    refine: null,
+    view: loadChoice(VIEW_KEY, VIEWS, 'comfortable'),
+    grouping: loadChoice(GROUP_KEY, GROUPINGS, 'time'),
+    /** Selected artifacts, and the row clicked last (Shift-click selects from there). */
+    picked: new Set(),
+    lastPick: null,
+    /** The rows as drawn, in order: an artifact with several tags has a row in each of its groups. */
+    slots: [],
+  };
+
   const list = h('div', { class: 'list', role: 'list' });
   const panel = h('aside', { class: 'panel', 'aria-label': t('detail.label'), hidden: true });
   const search = h('input', {
@@ -114,50 +417,53 @@ export async function homePage(scope, teamSlug = null) {
     placeholder: t('list.search'),
     'aria-label': t('list.search'),
   });
-  let items = [];
-  let nextCursor = null;
-  const urlTag = params.get('tag');
-  /** The tag (from the URL, or a `#tag` word in the search box) and the other words. */
+  const tagBar = h('div', { class: 'tag-bar', role: 'group', 'aria-label': t('tags.bar') });
+  const refineRow = h('div', { class: 'tag-bar tag-refine', role: 'group', hidden: true });
+  const tools = h('div', { class: 'list-tools' });
+  const filtersBox = h('div', { class: 'filters' }, h('div', { class: 'filters-main' }, tagBar, tools), refineRow);
+  const selBar = h('div', { class: 'sel-bar', role: 'toolbar', 'aria-label': t('pick.label'), hidden: true });
+  const more = h('button', { class: 'button button-plain list-more', type: 'button', hidden: true }, t('list.more'));
+  const leave = new AbortController();
+  window.addEventListener('artc:leave', () => leave.abort(), { once: true });
+
+  /** Tags from the address and `#tag` words in the search box, and the other words. */
   const filters = () => {
     const words = search.value.trim().split(/\s+/).filter(Boolean);
-    const hashTag = words.find((word) => word.startsWith('#') && word.length > 1);
+    const hashTags = words.filter((word) => word.startsWith('#') && word.length > 1);
     return {
-      tag: hashTag ? hashTag.slice(1).toLowerCase() : urlTag,
+      tags: normalizeTagList([...urlTags, ...hashTags]),
       q: words.filter((word) => !word.startsWith('#')).join(' '),
     };
   };
-  const withTag = (tag) => {
-    const next = new URLSearchParams(location.search);
-    if (tag) next.set('tag', tag);
-    else next.delete('tag');
+  /** This list's address with another tag filter. The deleted tab and the open artifact stay. */
+  const listUrl = ({ tags = [], none = false } = {}) => {
+    const next = new URLSearchParams();
+    if (showDeleted) next.set('deleted', '1');
+    for (const tag of tags) next.append('tag', tag);
+    if (none) next.set('untagged', '1');
     const query = next.toString();
-    return `${basePath}${query ? `?${query}` : ''}`;
+    return `${basePath}${query ? `?${query}` : ''}${location.hash}`;
   };
-  const tagChip = urlTag
-    ? h(
-        'div',
-        { class: 'filter-row' },
-        h(
-          'span',
-          { class: 'chip chip-tag is-filter' },
-          `#${urlTag}`,
-          h(
-            'a',
-            {
-              class: 'chip-clear',
-              href: withTag(null),
-              'aria-label': t('list.clearTag'),
-              title: t('list.clearTag'),
-              onclick: (event) => {
-                event.preventDefault();
-                navigate(withTag(null));
-              },
-            },
-            icon('close'),
-          ),
-        ),
-      )
-    : null;
+  const go = (options) => navigate(listUrl(options));
+  /** A tag clicked in a row: show only it (or everything, when it is what the list shows). */
+  const onTag = (tag) => go({ tags: urlTags.length === 1 && urlTags[0] === tag ? [] : [tag] });
+  const scopeQuery = () => {
+    const query = new URLSearchParams(
+      scope === 'shared' ? { scope: 'shared' } : scope === 'team' ? { team: teamSlug } : { scope: 'mine' },
+    );
+    if (showDeleted) query.set('deleted', '1');
+    return query;
+  };
+  /** Grouped by tag: when chosen, the list has tags, and it is not filtered by tag. */
+  const grouped = () =>
+    model.grouping === 'tag' && !untagged && filters().tags.length === 0 && (model.tagBar?.tags.length ?? 0) > 0;
+  /** How many artifacts each group shows: a few rows, or one row of cards. */
+  const perGroup = () =>
+    model.view === 'compact'
+      ? 5
+      : model.view === 'grid'
+        ? Math.max(1, Math.floor((list.clientWidth + CARD_GAP) / (CARD_MIN + CARD_GAP)))
+        : 3;
 
   const tabs =
     manager && scope !== 'shared'
@@ -195,8 +501,6 @@ export async function homePage(scope, teamSlug = null) {
         )
       : null;
 
-  const more = h('button', { class: 'button button-plain list-more', type: 'button', hidden: true }, t('list.more'));
-
   const title =
     scope === 'team'
       ? h(
@@ -217,7 +521,8 @@ export async function homePage(scope, teamSlug = null) {
         { class: 'workspace-list' },
         h('div', { class: 'list-head' }, title, h('label', { class: 'search' }, icon('search'), search)),
         tabs,
-        tagChip,
+        filtersBox,
+        selBar,
         list,
         more,
       ),
@@ -225,90 +530,682 @@ export async function homePage(scope, teamSlug = null) {
     ),
   );
 
-  const draw = () => {
-    clear(list);
-    const { tag, q } = filters();
-    if (items.length === 0) {
-      list.append(
-        tag || q ? h('p', { class: 'muted list-empty' }, t('list.noMatch')) : emptyState(scope, showDeleted, team),
-      );
-      return;
+  // ---------- Loading ----------
+
+  let loads = 0;
+  /** Loads the list (a page of it, or the groups), dropping answers to searches typed over since. */
+  const load = async (cursor) => {
+    const run = cursor ? loads : ++loads;
+    const { tags, q } = filters();
+    const query = scopeQuery();
+    if (q) query.set('q', q);
+    if (grouped()) {
+      query.set('per', String(perGroup()));
+      const result = await api(`/tags?${query}`);
+      if (run !== loads) return;
+      Object.assign(model, { groups: result, items: [], nextCursor: null });
+    } else {
+      for (const tag of tags) query.append('tag', tag);
+      if (untagged) query.set('untagged', '1');
+      if (cursor) query.set('cursor', cursor);
+      const result = await api(`/artifacts?${query}`);
+      if (run !== loads) return;
+      model.groups = null;
+      model.items = cursor ? [...model.items, ...result.artifacts] : result.artifacts;
+      model.nextCursor = result.nextCursor;
     }
-    const selected = location.hash.slice(1);
-    for (const item of items) {
-      const row = h(
+    more.hidden = !model.nextCursor;
+    draw();
+  };
+
+  /** The tag bar: the list's tags, and with a tag filter the tags among the artifacts that have it. */
+  const loadTags = async () => {
+    const within = scopeQuery();
+    for (const tag of urlTags) within.append('tag', tag);
+    const [all, refine] = await Promise.all([
+      api(`/tags?${scopeQuery()}`),
+      urlTags.length > 0 ? api(`/tags?${within}`) : null,
+    ]);
+    model.tagBar = all;
+    model.refine = refine;
+    drawFilters();
+  };
+
+  // ---------- The tag bar and the toolbar ----------
+
+  const drawFilters = () => {
+    const inUse = model.tagBar?.tags ?? [];
+    const top = urlTags[0] ?? null;
+    const tagChip = (entry) => {
+      const active = entry.tag === top;
+      const chip = filterChip({
+        label: entry.tag,
+        dot: entry.tag,
+        count: entry.count,
+        active,
+        onclick: () => go(active ? {} : { tags: [entry.tag] }),
+      });
+      if (!active || !tidy || !inUse.some((other) => other.tag === entry.tag)) return chip;
+      // The tag the list shows: rename it, or remove it, everywhere.
+      const caret = h(
         'button',
         {
-          class: `row${item.id === selected ? ' is-selected' : ''}`,
+          class: 'filter-chip is-active chip-caret',
           type: 'button',
-          role: 'listitem',
-          onclick: () => select(item.id),
+          title: t('tags.manage', { tag: entry.tag }),
+          'aria-label': t('tags.manage', { tag: entry.tag }),
         },
-        h('span', { class: `kind kind-${item.kind}` }, kindLabel(item)),
-        h(
-          'span',
-          { class: 'row-main' },
-          h('span', { class: 'row-title' }, item.title),
-          item.description ? h('span', { class: 'row-sub row-desc' }, item.description) : null,
-          scope !== 'mine' && item.owner
-            ? h('span', { class: 'row-sub' }, t('list.by', { name: item.owner.name || item.owner.email }))
-            : null,
-          item.tags?.length
-            ? h(
-                'span',
-                { class: 'row-tags' },
-                item.tags.map((tag) => h('span', { class: 'chip chip-tag' }, `#${tag}`)),
-              )
-            : null,
-        ),
-        visibilityChip(item),
-        h('span', { class: 'row-meta' }, `v${item.latestVersion}`),
-        h(
-          'time',
-          { class: 'row-meta row-time', datetime: item.updatedAt, title: formatDateTime(item.updatedAt) },
-          formatTime(item.updatedAt),
+        icon('chevron'),
+      );
+      return h(
+        'span',
+        { class: 'chip-split' },
+        chip,
+        dropdown(
+          caret,
+          (close) => [
+            menuItem({ label: t('tags.rename'), onClick: () => renameTagDialog(entry.tag), close }),
+            menuItem({ label: t('tags.remove'), onClick: () => removeTagDialog(entry.tag), close }),
+          ],
+          { label: t('tags.manage', { tag: entry.tag }) },
         ),
       );
-      list.append(row);
+    };
+    if (inUse.length === 0 && !top && !untagged) {
+      fill(tagBar);
+    } else {
+      const { shown, rest } = firstWithPicked(inUse, TOP_TAGS, top ? [top] : []);
+      // A tag in the address that no artifact here has: still shown, so it can be cleared.
+      if (top && !inUse.some((entry) => entry.tag === top)) shown.push({ tag: top, count: 0 });
+      const untaggedCount = model.tagBar?.untagged.count ?? 0;
+      fill(
+        tagBar,
+        filterChip({
+          label: t('tags.all'),
+          count: model.tagBar?.total ?? 0,
+          active: !top && !untagged,
+          onclick: () => go({}),
+        }),
+        shown.map(tagChip),
+        rest.length > 0
+          ? dropdown(
+              h(
+                'button',
+                { class: 'filter-chip', type: 'button' },
+                h('span', { class: 'chip-name' }, t('tags.more')),
+                h('span', { class: 'chip-count' }, String(rest.length)),
+                icon('chevron'),
+              ),
+              (close) =>
+                rest.map((entry) =>
+                  menuItem({
+                    label: entry.tag,
+                    dot: entry.tag,
+                    count: entry.count,
+                    onClick: () => go({ tags: [entry.tag] }),
+                    close,
+                  }),
+                ),
+              { label: t('tags.more') },
+            )
+          : null,
+        // Untagged: when the list has both tagged and untagged artifacts.
+        (untaggedCount > 0 && inUse.length > 0) || untagged
+          ? filterChip({
+              label: t('tags.untagged'),
+              count: untaggedCount,
+              active: untagged,
+              extra: 'is-untagged',
+              onclick: () => go(untagged ? {} : { none: true }),
+            })
+          : null,
+      );
+    }
+
+    // The second row: within the tag picked, the other tags of those artifacts, with how many have each.
+    const picked = urlTags.slice(1);
+    const options = top && model.refine ? refineOptions(model.refine, urlTags) : [];
+    if (untagged && tidy && (model.tagBar?.untagged.count ?? 0) > 0) {
+      refineRow.hidden = false;
+      fill(refineRow, h('button', { class: 'filter-chip', type: 'button', onclick: copyTidyRequest }, t('tags.tidy')));
+    } else if (top && (options.length > 0 || picked.length > 0)) {
+      refineRow.hidden = false;
+      const toggle = (tag) =>
+        go({ tags: picked.includes(tag) ? urlTags.filter((other) => other !== tag) : [...urlTags, tag] });
+      const { shown, rest } = firstWithPicked(options, TOP_TAGS, picked);
+      fill(
+        refineRow,
+        filterChip({
+          label: t('tags.allIn', { tag: top }),
+          count: inUse.find((entry) => entry.tag === top)?.count,
+          active: picked.length === 0,
+          onclick: () => go({ tags: [top] }),
+        }),
+        shown.map((entry) =>
+          filterChip({
+            label: entry.tag,
+            dot: entry.tag,
+            count: entry.count,
+            active: picked.includes(entry.tag),
+            onclick: () => toggle(entry.tag),
+          }),
+        ),
+        rest.length > 0
+          ? dropdown(
+              h(
+                'button',
+                { class: 'filter-chip', type: 'button' },
+                h('span', { class: 'chip-name' }, t('tags.more')),
+                h('span', { class: 'chip-count' }, String(rest.length)),
+                icon('chevron'),
+              ),
+              (close) =>
+                rest.map((entry) =>
+                  menuItem({
+                    label: entry.tag,
+                    dot: entry.tag,
+                    count: entry.count,
+                    onClick: () => toggle(entry.tag),
+                    close,
+                  }),
+                ),
+              { label: t('tags.more') },
+            )
+          : null,
+      );
+    } else {
+      refineRow.hidden = true;
+    }
+
+    fill(
+      tools,
+      (model.tagBar?.tags.length ?? 0) > 0
+        ? segmented(
+            [
+              { value: 'time', label: t('list.byTime') },
+              { value: 'tag', label: t('list.byTag') },
+            ],
+            model.grouping,
+            (value) => {
+              model.grouping = value;
+              saveChoice(GROUP_KEY, value);
+              drawFilters();
+              load().catch(showError);
+            },
+            t('list.grouping'),
+          )
+        : null,
+      segmented(
+        [
+          { value: 'compact', icon: 'lines', label: t('list.viewCompact') },
+          { value: 'comfortable', icon: 'rows', label: t('list.viewComfortable') },
+          { value: 'grid', icon: 'grid', label: t('list.viewGrid') },
+        ],
+        model.view,
+        (value) => {
+          model.view = value;
+          saveChoice(VIEW_KEY, value);
+          drawFilters();
+          // Groups show as many artifacts as fit the view.
+          if (grouped()) load().catch(showError);
+          else draw();
+        },
+        t('list.view'),
+      ),
+    );
+  };
+
+  const copyTidyRequest = async () => {
+    const text = t('tags.tidyRequest');
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(t('tags.tidyCopied'));
+    } catch {
+      await copyText(text);
     }
   };
 
-  const load = async (cursor) => {
-    const query = new URLSearchParams(
-      scope === 'shared'
-        ? { scope: 'shared' }
-        : scope === 'team'
-          ? { team: teamSlug, ...(showDeleted ? { deleted: '1' } : {}) }
-          : showDeleted
-            ? { deleted: '1' }
-            : { scope: 'mine' },
-    );
-    const { tag, q } = filters();
-    if (tag) query.set('tag', tag);
-    if (q) query.set('q', q);
-    if (cursor) query.set('cursor', cursor);
-    const requested = search.value;
-    const result = await api(`/artifacts?${query}`);
-    // A newer search started while this one was loading.
-    if (search.value !== requested) return;
-    items = cursor ? [...items, ...result.artifacts] : result.artifacts;
-    nextCursor = result.nextCursor;
-    more.hidden = !nextCursor;
-    draw();
+  // ---------- The list ----------
+
+  const draw = () => {
+    list.className = `list view-${model.view}`;
+    clear(list);
+    const { tags, q } = filters();
+    const selected = location.hash.slice(1);
+    const slots = [];
+    const place = (item, key, hide) => {
+      slots.push({ key, item });
+      list.append(
+        artifactRow(item, {
+          view: model.view,
+          hide,
+          owner: scope !== 'mine',
+          selected: item.id === selected,
+          pick: tidy
+            ? { checked: model.picked.has(item.id), onChange: (on, shift) => pickRow(key, item.id, on, shift) }
+            : null,
+          onSelect: () => select(item.id),
+          onTag,
+        }),
+      );
+    };
+    const empty = () =>
+      list.append(
+        tags.length > 0 || q || untagged
+          ? h('p', { class: 'muted list-empty' }, t('list.noMatch'))
+          : emptyState(scope, showDeleted, team),
+      );
+    if (model.groups) {
+      const groupHead = ({ tag, label, count, latestAt, shown, open }) =>
+        h(
+          'div',
+          { class: 'group-label tag-group', role: 'presentation' },
+          h(
+            'button',
+            { class: 'group-name', type: 'button', title: tag ? t('tags.filterBy', { tag }) : null, onclick: open },
+            tag ? tagDot(tag) : null,
+            label,
+          ),
+          h(
+            'span',
+            { class: 'group-meta' },
+            t('tags.groupCount', { n: count }),
+            latestAt ? ` · ${t('tags.groupUpdated', { time: formatTime(latestAt) })}` : '',
+          ),
+          count > shown
+            ? h(
+                'button',
+                { class: 'group-all', type: 'button', onclick: open },
+                t('tags.groupAll', { n: count }),
+                icon('right'),
+              )
+            : null,
+        );
+      for (const group of model.groups.tags) {
+        if (!group.artifacts?.length) continue;
+        list.append(
+          groupHead({
+            ...group,
+            label: group.tag,
+            shown: group.artifacts.length,
+            open: () => go({ tags: [group.tag] }),
+          }),
+        );
+        for (const item of group.artifacts) place(item, `${group.tag}|${item.id}`, [group.tag]);
+      }
+      const none = model.groups.untagged;
+      if (none.artifacts?.length) {
+        list.append(
+          groupHead({
+            ...none,
+            label: t('tags.untagged'),
+            shown: none.artifacts.length,
+            open: () => go({ none: true }),
+          }),
+        );
+        // No tag has this character, so the keys never clash.
+        for (const item of none.artifacts) place(item, `\u0000|${item.id}`, []);
+      }
+      if (slots.length === 0) empty();
+    } else if (model.items.length === 0) {
+      empty();
+    } else {
+      const labels = {
+        today: t('list.today'),
+        yesterday: t('list.yesterday'),
+        week: t('list.lastWeek'),
+        month: t('list.lastMonth'),
+        older: t('list.earlier'),
+      };
+      const now = new Date();
+      let current = null;
+      for (const item of model.items) {
+        const group = timeGroup(item.updatedAt, now);
+        if (group !== current) {
+          current = group;
+          list.append(h('div', { class: 'group-label', role: 'presentation' }, labels[group]));
+        }
+        place(item, `|${item.id}`, tags);
+      }
+    }
+    model.slots = slots;
+    // Selected artifacts that left the list (another filter, a tag added in the untagged view) are no longer selected.
+    for (const id of [...model.picked]) if (!slots.some((slot) => slot.item.id === id)) model.picked.delete(id);
+    drawPicking();
+  };
+
+  /** Whether an artifact still belongs in the list as filtered. */
+  const matches = (item) => {
+    const { tags } = filters();
+    if (untagged) return item.tags.length === 0;
+    return tags.every((tag) => item.tags.includes(tag));
+  };
+
+  /** After artifacts changed: the tag bar and the groups are loaded again, the rows are redrawn. */
+  const refresh = () => {
+    loadTags().catch(() => {});
+    if (grouped()) load().catch(showError);
+    else draw();
   };
 
   // Applies a change made in the detail panel to the loaded rows, keeping pages loaded with "Show more".
   const applyChange = (id, next) => {
-    const index = items.findIndex((item) => item.id === id);
-    // The row stays when the artifact still belongs to this list (deleted or not, and in this space).
+    const index = model.items.findIndex((item) => item.id === id);
+    // The row stays when the artifact still belongs to this list (deleted or not, in this space, with the tags).
     const inSpace = scope === 'mine' ? !next?.team : scope === 'team' ? next?.team?.slug === teamSlug : true;
-    const belongs = next && Boolean(next.deletedAt) === showDeleted && inSpace;
-    if (index !== -1 && !belongs) items.splice(index, 1);
-    else if (index !== -1) items[index] = next;
-    else if (belongs) items.unshift(next);
-    items.sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? 1 : -1) : a.updatedAt < b.updatedAt ? 1 : -1));
-    draw();
+    const belongs = next && Boolean(next.deletedAt) === showDeleted && inSpace && matches(next);
+    if (index !== -1 && !belongs) model.items.splice(index, 1);
+    else if (index !== -1) model.items[index] = { ...model.items[index], ...next };
+    else if (belongs) model.items.unshift(next);
+    model.items.sort((a, b) =>
+      a.updatedAt === b.updatedAt ? (a.id < b.id ? 1 : -1) : a.updatedAt < b.updatedAt ? 1 : -1,
+    );
+    refresh();
   };
+
+  // ---------- Selecting artifacts and changing their tags ----------
+
+  const setPick = (id, on) => {
+    if (on) model.picked.add(id);
+    else model.picked.delete(id);
+    for (const node of list.querySelectorAll(`.row[data-id="${id}"]`)) {
+      node.classList.toggle('is-picked', on);
+      const box = node.querySelector('.pick-box');
+      if (box) box.checked = on;
+    }
+  };
+
+  /** A checkbox clicked: with Shift, every row from the one clicked last to this one changes the same way. */
+  const pickRow = (key, id, on, shift) => {
+    const from = shift && model.lastPick ? model.slots.findIndex((slot) => slot.key === model.lastPick) : -1;
+    const to = model.slots.findIndex((slot) => slot.key === key);
+    if (from >= 0 && to >= 0) {
+      for (const slot of model.slots.slice(Math.min(from, to), Math.max(from, to) + 1)) setPick(slot.item.id, on);
+    }
+    setPick(id, on);
+    model.lastPick = key;
+    drawPicking();
+  };
+
+  const clearPicks = () => {
+    for (const id of [...model.picked]) setPick(id, false);
+    model.lastPick = null;
+    drawPicking();
+  };
+
+  const pickedItems = () => {
+    const byId = new Map(model.slots.map((slot) => [slot.item.id, slot.item]));
+    return [...model.picked].map((id) => byId.get(id)).filter(Boolean);
+  };
+
+  /** With artifacts selected, the filters give way to "N selected · Add tag · Remove tag · Cancel". */
+  const drawPicking = () => {
+    const on = model.picked.size > 0;
+    list.classList.toggle('is-picking', on);
+    filtersBox.hidden = on;
+    selBar.hidden = !on;
+    if (!on) return;
+    const ids = [...new Set(model.slots.map((slot) => slot.item.id))];
+    const all = ids.every((id) => model.picked.has(id));
+    const selectAll = h('input', {
+      type: 'checkbox',
+      class: 'sel-all',
+      checked: all,
+      title: all ? t('pick.none') : t('pick.all'),
+      'aria-label': all ? t('pick.none') : t('pick.all'),
+      onclick: () => {
+        if (all) clearPicks();
+        else {
+          for (const id of ids) setPick(id, true);
+          drawPicking();
+        }
+      },
+    });
+    selectAll.indeterminate = !all;
+    const items = pickedItems();
+    const removable = tagsOfItems(items);
+    fill(
+      selBar,
+      selectAll,
+      h('span', { class: 'sel-count' }, t('pick.count', { n: model.picked.size })),
+      addTagMenu(items),
+      removable.length > 0
+        ? dropdown(
+            h('button', { class: 'button button-small', type: 'button' }, t('pick.removeTag'), icon('chevron')),
+            (close) =>
+              removable.map((entry) =>
+                menuItem({
+                  label: entry.tag,
+                  dot: entry.tag,
+                  count: entry.count,
+                  onClick: () => bulk({ remove: [entry.tag] }),
+                  close,
+                }),
+              ),
+            { label: t('pick.removeTag') },
+          )
+        : null,
+      h('span', { class: 'sel-grow' }),
+      h('button', { class: 'button button-small button-plain', type: 'button', onclick: clearPicks }, t('cancel')),
+    );
+  };
+
+  /** "Add tag": type to find a tag in use, or a new one; Enter adds what was typed. */
+  const addTagMenu = (items) =>
+    dropdown(
+      h(
+        'button',
+        { class: 'button button-small button-primary', type: 'button' },
+        icon('plus'),
+        t('pick.addTag'),
+        icon('chevron'),
+      ),
+      (close) => {
+        const inUse = (model.tagBar?.tags ?? []).map((entry) => entry.tag);
+        // Tags every selected artifact has already are not offered.
+        const known = inUse.filter((tag) => !items.every((item) => item.tags.includes(tag)));
+        const input = h('input', {
+          class: 'input',
+          type: 'text',
+          maxlength: 32,
+          autocomplete: 'off',
+          placeholder: t('pick.find'),
+          'aria-label': t('pick.addTag'),
+        });
+        const options = h('div', { class: 'menu-options' });
+        const apply = (tag) => {
+          close();
+          bulk({ add: [tag] });
+        };
+        const typed = () => input.value.trim().replace(/^#/, '').toLowerCase();
+        const drawOptions = () => {
+          const text = typed();
+          const found = known.filter((tag) => !text || tag.includes(text)).slice(0, 12);
+          fill(
+            options,
+            text && !inUse.includes(text)
+              ? menuItem({ label: t('pick.newTag', { tag: text }), onClick: () => apply(text) })
+              : null,
+            found.map((tag) => menuItem({ label: tag, dot: tag, onClick: () => apply(tag) })),
+            !text && found.length === 0 ? h('p', { class: 'menu-hint' }, t('pick.typeTag')) : null,
+          );
+        };
+        input.addEventListener('input', drawOptions);
+        input.addEventListener('keydown', (event) => {
+          if (event.isComposing) return;
+          if (event.key === 'Enter' && typed()) {
+            event.preventDefault();
+            apply(typed());
+          } else if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            options.querySelector('.menu-item')?.focus();
+          }
+        });
+        arrowKeys(options, input);
+        drawOptions();
+        return [h('div', { class: 'menu-search' }, input), options];
+      },
+      { label: t('pick.addTag') },
+    );
+
+  /** Adds or removes a tag on the selected artifacts. The toast offers to undo what actually changed. */
+  const bulk = async ({ add = [], remove = [] }, ids = [...model.picked], undo = true) => {
+    let result;
+    try {
+      result = await api('/artifacts/tags', { method: 'POST', body: { ids, add, remove } });
+    } catch (error) {
+      showError(error);
+      return;
+    }
+    const byId = new Map(result.updated.map((entry) => [entry.id, entry.tags]));
+    const retag = (item) => (byId.has(item.id) ? { ...item, tags: byId.get(item.id) } : item);
+    model.items = model.items.map(retag).filter(matches);
+    if (model.groups) {
+      for (const group of [...model.groups.tags, model.groups.untagged]) group.artifacts = group.artifacts?.map(retag);
+    }
+    const changed = result.updated.filter((entry) => entry.changed).map((entry) => entry.id);
+    // The detail panel shows the tags too; load it again so that saving it does not undo this.
+    if (panel.dataset.artifact && changed.includes(panel.dataset.artifact)) select(panel.dataset.artifact);
+    refresh();
+    if (result.failed.length > 0) {
+      toast(t('pick.failed', { n: result.failed.length, reason: result.failed[0].message }), 'error');
+      return;
+    }
+    const tag = add[0] ?? remove[0];
+    toast(
+      add.length > 0 ? t('pick.added', { tag, n: changed.length }) : t('pick.removed', { tag, n: changed.length }),
+      'info',
+      undo && changed.length > 0
+        ? {
+            label: t('pick.undo'),
+            onClick: () => bulk(add.length > 0 ? { remove: add } : { add: remove }, changed, false),
+          }
+        : null,
+    );
+  };
+
+  // ---------- Renaming and removing a tag everywhere ----------
+
+  /** "3 in your personal space, 2 in “Design”": the spaces a change of a tag touches. */
+  const spacesText = (spaces) =>
+    spaces
+      .map((space) =>
+        space.team
+          ? t('tags.inTeam', { n: space.count, name: space.team.name })
+          : t('tags.inPersonal', { n: space.count }),
+      )
+      .join(t('tags.separator'));
+  const impactOf = async (tag) => {
+    const preview = await api('/tags/remove', { method: 'POST', body: { tag, dryRun: true } });
+    return t('tags.impact', { n: preview.removed, spaces: spacesText(preview.spaces) });
+  };
+
+  const renameTagDialog = async (tag) => {
+    let impact;
+    try {
+      impact = await impactOf(tag);
+    } catch (error) {
+      showError(error);
+      return;
+    }
+    const input = h('input', {
+      class: 'input',
+      id: 'rename-tag',
+      value: tag,
+      maxlength: 32,
+      autocomplete: 'off',
+      list: 'rename-tag-options',
+    });
+    const note = h('p', { class: 'hint' }, impact);
+    let submit = null;
+    let timer = 0;
+    let checks = 0;
+    const next = () => input.value.trim().replace(/^#/, '').toLowerCase();
+    // Renaming to a tag in use merges the two: the button and the note say so.
+    const check = () => {
+      if (!submit) return;
+      clearTimeout(timer);
+      const run = ++checks;
+      submit.disabled = !next() || next() === tag;
+      submit.textContent = t('tags.renameButton');
+      fill(note, impact);
+      if (submit.disabled) return;
+      timer = setTimeout(async () => {
+        try {
+          const preview = await api('/tags/rename', { method: 'POST', body: { from: tag, to: next(), dryRun: true } });
+          if (run !== checks) return;
+          submit.textContent = preview.merge ? t('tags.mergeButton') : t('tags.renameButton');
+          fill(note, preview.merge ? `${t('tags.mergeNote', { tag: preview.to })} ` : '', impact);
+        } catch (error) {
+          if (run !== checks) return;
+          submit.disabled = true;
+          fill(note, error instanceof ApiError ? error.message : t('error.generic'));
+        }
+      }, 250);
+    };
+    input.addEventListener('input', check);
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.isComposing && submit && !submit.disabled) submit.click();
+    });
+    const known = (model.tagBar?.tags ?? []).map((entry) => entry.tag).filter((other) => other !== tag);
+    const to = await dialog({
+      title: t('tags.renameTitle', { tag }),
+      body: [
+        h('label', { class: 'label', for: 'rename-tag' }, t('tags.newName')),
+        input,
+        h(
+          'datalist',
+          { id: 'rename-tag-options' },
+          known.map((other) => h('option', { value: other })),
+        ),
+        note,
+      ],
+      buttons: [
+        { label: t('cancel'), value: null },
+        { label: t('tags.renameButton'), value: () => next(), kind: 'primary', disabled: true },
+      ],
+      onOpen: (_box, footer) => {
+        submit = footer.querySelector('.button-primary');
+      },
+    });
+    clearTimeout(timer);
+    if (!to) return;
+    try {
+      const result = await api('/tags/rename', { method: 'POST', body: { from: tag, to } });
+      toast(t('tags.renamed', { n: result.renamed }));
+      go({ tags: [result.to, ...urlTags.slice(1).filter((other) => other !== result.to)] });
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const removeTagDialog = async (tag) => {
+    let impact;
+    try {
+      impact = await impactOf(tag);
+    } catch (error) {
+      showError(error);
+      return;
+    }
+    const ok = await dialog({
+      title: t('tags.removeTitle', { tag }),
+      body: h('p', {}, impact),
+      buttons: [
+        { label: t('cancel'), value: false },
+        { label: t('tags.removeButton'), value: true, kind: 'danger' },
+      ],
+    });
+    if (!ok) return;
+    try {
+      const result = await api('/tags/remove', { method: 'POST', body: { tag } });
+      toast(t('tags.removed', { n: result.removed }));
+      go({});
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  // ---------- The detail panel ----------
 
   const closePanel = () => {
     delete panel.dataset.artifact;
@@ -328,15 +1225,25 @@ export async function homePage(scope, teamSlug = null) {
     });
   };
 
-  const leave = new AbortController();
-  window.addEventListener('artc:leave', () => leave.abort(), { once: true });
   // Back and forward between /#<id> entries change only the fragment.
   window.addEventListener(
     'hashchange',
     () => {
       const id = location.hash.slice(1);
-      if (/^[0-9a-hjkmnp-tv-z]{12}$/.test(id)) select(id);
+      if (ARTIFACT_ID_RE.test(id)) select(id);
       else if (!id) closePanel();
+    },
+    { signal: leave.signal },
+  );
+  // Escape lets go of the selection (menus and dialogs handle their own Escape first).
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || model.picked.size === 0) return;
+      if (document.querySelector('.overlay')) return;
+      if (event.target instanceof Element && event.target.closest('textarea, select, input:not([type="checkbox"])'))
+        return;
+      clearPicks();
     },
     { signal: leave.signal },
   );
@@ -346,14 +1253,15 @@ export async function homePage(scope, teamSlug = null) {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => load().catch(showError), 250);
   });
-  more.addEventListener('click', () => load(nextCursor).catch(showError));
+  more.addEventListener('click', () => load(model.nextCursor).catch(showError));
   try {
+    await loadTags();
     await load();
   } catch (error) {
     showError(error);
   }
   const initial = location.hash.slice(1);
-  if (/^[0-9a-hjkmnp-tv-z]{12}$/.test(initial)) select(initial);
+  if (ARTIFACT_ID_RE.test(initial)) select(initial);
 }
 
 function emptyState(scope, deleted, team) {
@@ -538,17 +1446,11 @@ async function openDetail(id, panel, { onChange, onClose }) {
 
     // Description and tags: edited by people who manage the artifact, shown to everyone else when set.
     const tagLink = (tag) =>
-      h(
-        'a',
-        {
-          class: 'chip chip-tag',
-          href: `${tagBase(artifact)}?tag=${encodeURIComponent(tag)}`,
-          onclick: (event) => {
-            event.preventDefault();
-            navigate(`${tagBase(artifact)}?tag=${encodeURIComponent(tag)}`);
-          },
-        },
-        `#${tag}`,
+      routeLink(
+        `${tagBase(artifact)}?tag=${encodeURIComponent(tag)}`,
+        { class: 'tag-chip', title: t('tags.filterBy', { tag }) },
+        tagDot(tag),
+        h('span', { class: 'tag-name' }, tag),
       );
     let about = null;
     if (manage && !deleted) {

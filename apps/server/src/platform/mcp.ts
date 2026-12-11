@@ -17,6 +17,7 @@ import {
 import { listOpenThreads, listThreads, replyAndNotify } from '../services/comments';
 import { abandonUpload, completeUpload, createUpload, putBlob } from '../services/publish';
 import { storageOf } from '../services/quotas';
+import { editTagsBulk, tagsInUse } from '../services/tags';
 import { viewsOf } from '../services/views';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -105,15 +106,38 @@ const TOOLS = [
   },
   {
     name: 'list',
-    description: 'List artifacts: mine (default), shared with me, or a team’s; filter by tag or words.',
+    description: 'List artifacts: mine (default), shared with me, or a team’s; filter by tags or words.',
     inputSchema: {
       type: 'object',
       properties: {
         scope: { type: 'string', enum: ['mine', 'shared'] },
         team: { type: 'string' },
-        tag: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' }, description: 'Only artifacts with all of these tags.' },
+        untagged: { type: 'boolean', description: 'Only artifacts without tags.' },
         search: { type: 'string' },
       },
+    },
+  },
+  {
+    name: 'tags',
+    description:
+      'The tags in use, with how many artifacts have each: mine (default), shared with me, or a team’s. Check them before tagging, and reuse a tag that fits.',
+    inputSchema: {
+      type: 'object',
+      properties: { scope: { type: 'string', enum: ['mine', 'shared'] }, team: { type: 'string' } },
+    },
+  },
+  {
+    name: 'tag',
+    description: 'Add or remove tags on an artifact without publishing. Tag only when the user asks for it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        link,
+        add: { type: 'array', items: { type: 'string' } },
+        remove: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['link'],
     },
   },
   {
@@ -210,18 +234,43 @@ async function publish(ctx: AppContext, principal: Principal, args: Json) {
   }
 }
 
+/** The list a tool call names: a team's, the shared one, or the personal one. */
+function listOf(args: Json) {
+  const team = typeof args.team === 'string' ? args.team : undefined;
+  return {
+    scope: team ? ('team' as const) : args.scope === 'shared' ? ('shared' as const) : ('mine' as const),
+    team,
+    deleted: false,
+  };
+}
+
 async function callTool(ctx: AppContext, principal: Principal, name: string, args: Json): Promise<unknown> {
   switch (name) {
     case 'publish':
       return publish(ctx, principal, args);
     case 'list':
       return listArtifacts(ctx, principal, {
-        scope: typeof args.team === 'string' ? 'team' : args.scope === 'shared' ? 'shared' : 'mine',
-        team: typeof args.team === 'string' ? args.team : undefined,
-        deleted: false,
-        tag: typeof args.tag === 'string' ? args.tag : undefined,
+        ...listOf(args),
+        tags: [
+          ...(Array.isArray(args.tags) ? args.tags.filter((tag) => typeof tag === 'string') : []),
+          ...(typeof args.tag === 'string' ? [args.tag] : []),
+        ],
+        untagged: args.untagged === true,
         q: typeof args.search === 'string' ? args.search : undefined,
       });
+    case 'tags':
+      return tagsInUse(ctx, principal, listOf(args));
+    case 'tag': {
+      const result = await editTagsBulk(
+        ctx,
+        principal,
+        { ids: [artifactId(args.link)], add: args.add ?? [], remove: args.remove ?? [] },
+        'en',
+      );
+      const failed = result.failed[0];
+      if (failed) throw new ToolError(`${failed.code}: ${failed.message}`);
+      return { ok: true, artifactId: result.updated[0]?.id, tags: result.updated[0]?.tags, warnings: result.warnings };
+    }
     case 'info':
       return getArtifactDetail(ctx, principal, artifactId(args.link));
     case 'remove': {

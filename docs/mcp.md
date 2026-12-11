@@ -22,7 +22,9 @@ The server answers each request with JSON and keeps no sessions (no server-sent 
 | Tool | What it does |
 | --- | --- |
 | `publish` | Publishes files given inline (`path` with `text` or `base64`, up to 20 MiB in all): a site with `index.html`, a single page, or a single file. `update` publishes a new version of an artifact at the same link; `title`, `description`, `tags`, `team`, `lang`, `visibility` (new artifacts) and `share` are optional. |
-| `list` | Your artifacts, those shared with you, or a team's; filters by tag and words. |
+| `list` | Your artifacts, those shared with you, or a team's; filters by `tags` (all of them), `untagged` and words. |
+| `tags` | The tags in use in one of those lists, with how many artifacts have each. |
+| `tag` | Adds or removes tags on an artifact without publishing. |
 | `info` | Details and version history. |
 | `remove`, `restore` | Delete (can be restored), or with `purge` delete permanently. |
 | `views` | Who opened it in the last 30 days. |

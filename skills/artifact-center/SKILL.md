@@ -16,12 +16,14 @@ Run the CLI as `node <skill-dir>/scripts/artifact-center.mjs <command>`, replaci
    - To update something published before, add `--update <link>` with any link to it (the viewer link, the artifact link, or its ID). The link stays the same and a new version is added. Without `--update`, every deploy creates a new artifact.
    - To name it, add `--title "<name>"`. Otherwise a new artifact takes the page's `<title>` or the file name; updates keep the current title.
    - Languages: when the user wants the same page in another language (for example a Chinese version of an English report), translate it, then publish the translation with `--update <link> --lang zh` (or `en`, `ja`, ...). The link stays the same; readers get their language and can switch. Name the main language on the first publish with `--lang en` when you know it.
-   - When you publish something new, add `--description "<one sentence>"` that says what it is, so it is easy to find later. Add `--tags <tag,tag>` only when the user asks for tags. Updates keep both unless you pass them.
+   - When you publish something new, add `--description "<one sentence>"` that says what it is, and `--tags <tag>` for the project it belongs to, so it is easy to find later. Run `tags` first (with `--team <slug>` for a team space) and reuse a tag in use when one fits, exactly as it is written. Otherwise make one short tag from the project the user named, else the repository's name, else the topic of the conversation: usually one tag, at most three. Tell the user which tags you used, so they can correct them. Everyone who can open the artifact sees its description and tags. Updates keep the description and tags unless you pass them.
    - Team spaces: when the user wants it in a team (or a team's space), run `teams` and add `--team <slug>` for the team they mean. Members of that team can then open and manage it. `--team` applies to new artifacts only; updates stay in their space.
    - Visibility: publish privately. Add `--share alice@example.com,bob@example.com` (those people may open it after signing in) or `--link` (anyone with the link may open the latest version without signing in) only when the user explicitly asks for it, never on your own, however harmless the content looks. On an update the CLI can only narrow access (`--private`, or a shorter `--share` list); widening fails with `ACCESS_EXPAND_FORBIDDEN`, and the user does it in the web app.
 3. Give the user `viewUrl` from the output: it opens the artifact in the Artifact Center viewer. Tell them who can open it (`access`). Give `url` instead when they need a direct link, for example to embed the page elsewhere or to download a file.
    - `unchanged: true` means the content matches the latest version, so no new version was created.
    - Explain any `warnings`. `SPA_ROUTING` means the site uses history-mode routing, so unknown page paths serve `index.html`; that is usually what the site needs. `STORAGE_ALMOST_FULL` means the user should delete artifacts they no longer need.
+   - `SIMILAR_TITLE` means an artifact with the same title was updated in the same space in the last 7 days (its `viewUrl` is in the warning), and this publish created a new one next to it. Ask the user whether it was meant as a new version of that one. If so, publish again with `--update <that viewUrl>`, then `remove` the new one once they agree.
+   - `TAG_SIMILAR` means a new tag looks like a typo of a tag in use (`existing`). Ask the user; if they meant the existing one, run `tag <link> --add <existing> --remove <tag>`.
    - If the output has `update`, a newer version of this skill is available; tell the user and give them `update.message`.
 
 When you write pages yourself, root-relative paths (`/assets/app.js`) and history-mode routers work: each artifact is served at the root of its own domain.
@@ -51,7 +53,10 @@ People comment on passages of published pages. When the user asks you to look at
 
 ## Managing
 
-- `list`: my artifacts (`--shared`: artifacts other people shared with me; `--team <slug>`: a team's artifacts; `--all`: include deleted ones; `--tag <tag>` and `--search <words>` filter).
+- `list`: my artifacts (`--shared`: artifacts other people shared with me; `--team <slug>`: a team's artifacts; `--all`: include deleted ones). Filters: `--tag <tag>` (repeat it for artifacts with all of those tags), `--untagged`, `--search <words>`.
+- `tags`: the tags in use, with how many artifacts have each, most recently used first (`--team <slug>`, `--shared`). `tags --rename <tag> --to <new>` renames a tag on every artifact in my space (or the team's with `--team`); renaming to a tag in use merges the two. Rename only when the user asks, and tell them how many artifacts changed. When other spaces still use the old name, the output has `elsewhere`: tell the user, and rename there with `--team` only if they want.
+- `tag <link> --add <tags> --remove <tags>`: add or remove tags without publishing. `edit --tags` replaces all of them.
+- To tidy up tags when the user asks (the web app copies such a request for artifacts without tags): run `tags` and `list --untagged`, propose tags for each artifact from its title, reusing tags in use, and apply them with `tag <link> --add …` only after the user agrees.
 - `teams`: the teams I am in and my role in each. Teams are created and managed in the web app.
 - `info <link>`: details and version history.
 - `edit <link> --title <title> --description <text> --tags <tags>` (any of them): change them without publishing a new version.

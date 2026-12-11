@@ -185,6 +185,53 @@ describe('CLI', () => {
     expect(seen).toMatchObject({ ok: true, days: 30, views: 0 });
   });
 
+  it('lists tags in use, tags artifacts, filters by several tags or none, and renames a tag', async () => {
+    await mkdir(join(work, 'roadmap'), { recursive: true });
+    await writeFile(join(work, 'roadmap/index.html'), '<!doctype html><title>Roadmap 2027</title><p>Plan</p>');
+    const plan = await ac(['deploy', 'roadmap', '--tags', 'planning,meeting']);
+    const listed = await ac(['tags']);
+    expect(listed.tags.map((entry: any) => entry.tag)).toEqual(expect.arrayContaining(['planning', 'meeting']));
+    expect(listed.tags.find((entry: any) => entry.tag === 'meeting')).toMatchObject({ count: 2 });
+    expect(listed.untagged.count).toBeGreaterThan(0);
+
+    // The same title again in the same week, and a tag one letter off one in use: both are pointed out.
+    const again = await ac(['deploy', 'roadmap', '--tags', 'planing']);
+    expect(again.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'SIMILAR_TITLE', viewUrl: plan.viewUrl }),
+        expect.objectContaining({ code: 'TAG_SIMILAR', tag: 'planing', existing: 'planning' }),
+      ]),
+    );
+    expect(await ac(['tag', again.viewUrl, '--add', 'planning', '--remove', 'planing'])).toMatchObject({
+      ok: true,
+      tags: ['planning'],
+    });
+    const both = await ac(['list', '--tag', 'planning', '--tag', 'meeting']);
+    expect(both.artifacts.map((a: any) => a.id)).toEqual([plan.artifactId]);
+    const untagged = await ac(['list', '--untagged']);
+    expect(untagged.artifacts.length).toBeGreaterThan(0);
+    expect(untagged.artifacts.every((a: any) => a.tags.length === 0)).toBe(true);
+    expect((await ac(['list', '--tag', 'x', '--untagged'])).error.code).toBe('INVALID_ARGUMENT');
+    expect((await ac(['tag', again.viewUrl])).error.code).toBe('INVALID_ARGUMENT');
+
+    // The team space also uses the tag: renaming in the personal space says so.
+    const teamPage = await ac(['deploy', 'roadmap', '--team', 'cli-team', '--tags', 'planning']);
+    expect(teamPage.ok).toBe(true);
+    const renamed = await ac(['tags', '--rename', 'planning', '--to', 'roadmap']);
+    expect(renamed).toMatchObject({ ok: true, from: 'planning', to: 'roadmap', renamed: 2, merge: false });
+    expect(renamed.elsewhere).toEqual([{ team: 'cli-team', count: 1 }]);
+    expect(renamed.note).toContain('team cli-team');
+    expect(await ac(['tags', '--rename', 'planning', '--to', 'roadmap', '--team', 'cli-team'])).toMatchObject({
+      renamed: 1,
+    });
+    expect((await ac(['list', '--tag', 'roadmap'])).artifacts).toHaveLength(2);
+    expect((await ac(['tags', '--rename', 'planning', '--to', 'x'])).error.code).toBe('TAG_NOT_FOUND');
+    const after = await ac(['tags', '--rename', 'roadmap', '--to', 'plans', '--team', 'cli-team']);
+    expect(after.elsewhere).toEqual([{ team: null, count: 2 }]);
+    await ac(['tags', '--rename', 'plans', '--to', 'roadmap', '--team', 'cli-team']);
+    expect((await ac(['tags', '--rename', 'roadmap'])).error.code).toBe('INVALID_ARGUMENT');
+  });
+
   it('publishes a version in another language at the same link', async () => {
     const main = await ac(['deploy', 'notes.md', '--lang', 'en', '--title', 'Notes']);
     expect(main).toMatchObject({ ok: true, version: 1 });

@@ -14,7 +14,7 @@ Your agent runs one command; the link stays the same when it publishes an update
 - **Teams.** Publish into a team space: members manage its artifacts, viewers read them, and removing someone cuts their access at once.
 - **Comments.** Select text in a page to comment on it. Threads follow the text into later versions, and agents read and answer them from the CLI.
 - **Notifications.** An inbox for shares, comments, answers and team invitations, with optional email and webhooks for Slack, Feishu or any JSON receiver.
-- **Find and tidy up.** Descriptions, tags and search; access logs that show who opened an artifact; cleanup rules for old versions, unused artifacts and the trash; storage limits per person and per team; statistics for administrators.
+- **Find and tidy up.** Descriptions and search; colored tags to filter by (several at once), group the list by, and add, rename or merge across many artifacts at once; compact, comfortable and grid views; access logs that show who opened an artifact; cleanup rules for old versions, unused artifacts and the trash; storage limits per person and per team; statistics for administrators.
 - **Previews.** Sites and pages run in the viewer; Markdown, code, JSON, CSV, text, PDF, images, audio, video and ZIP listings are shown in the browser.
 - **Safe by design.** A separate origin per artifact, one-time tokens for private access, credential scanning on upload, and an allowlist for who can sign in.
 - **A guide on every instance.** `/help` explains installing the skill, publishing, sharing, comments, teams and cleanup in English and Chinese, with the instance's own address, sign-in methods and limits.

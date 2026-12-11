@@ -40,6 +40,7 @@ import { requirePublisher } from '../auth/principal';
 import type { AppContext } from '../context';
 import { type ArtifactRow, artifactLinks, describeAccess, listShares, loadArtifact, loadManaged } from './access';
 import { bucketOfSpace, bucketStore } from './buckets';
+import { publishHints } from './hints';
 import { notify } from './notifications';
 import { lockSpace, quotaError, type Space, spaceLimit, spaceOfArtifact, spaceUsage } from './quotas';
 import { holdBlobs } from './reclaim';
@@ -56,6 +57,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export interface PublishWarning {
   code: string;
   message: string;
+  /** Details some warnings carry, e.g. the `viewUrl` of the artifact with the same title. */
+  [detail: string]: unknown;
 }
 
 export interface PublishResult {
@@ -294,6 +297,12 @@ async function buildResult(
 
 class AlreadyCompleted extends Error {}
 
+/**
+ * Leaves the tags as they are in the database at the time of the write, not as read earlier: tags change in bulk
+ * (renames, bulk edits) while an upload runs, and an update that does not name tags must not put the old ones back.
+ */
+const keepTags = sql`${artifacts.tags}` as unknown as string[];
+
 function defaultTitle(kind: ArtifactKind, files: ManifestFile[], title: string | null): string {
   return normalizeTitle(title, kind === 'file' ? (files[0]?.path ?? 'Untitled') : 'Untitled');
 }
@@ -329,6 +338,7 @@ export async function createUpload(
     lineRow = request.line ? await languageLine(ctx, artifact.id, request.line) : null;
     const latestOfLine = request.line ? (lineRow?.latestVersion ?? null) : artifact.latestVersion;
     if ((await contentHashOf(ctx, artifact.id, latestOfLine)) === contentHash) {
+      const warnings = await publishHints(ctx, artifact, { tags: request.tags });
       if (request.line) {
         // The title given is the language's own.
         artifact = await applyMetadata(ctx, artifact, { ...request, explicitTitle: false }, access);
@@ -343,7 +353,7 @@ export async function createUpload(
           ctx,
           artifact,
           latestOfLine!,
-          { unchanged: true, uploaded: { files: 0, bytes: 0 }, warnings: [] },
+          { unchanged: true, uploaded: { files: 0, bytes: 0 }, warnings },
           { lang: request.line, title: lineRow?.title ?? null },
         );
       }
@@ -351,7 +361,7 @@ export async function createUpload(
       return buildResult(ctx, artifact, artifact.latestVersion, {
         unchanged: true,
         uploaded: { files: 0, bytes: 0 },
-        warnings: [],
+        warnings,
       });
     }
   }
@@ -475,16 +485,18 @@ async function applyMetadata(
     !access.narrowed
   )
     return artifact;
+  // A new description or new tags alone is not an update (see updateArtifact): the update time stays.
+  const update = title !== artifact.title || routing !== artifact.routing || access.narrowed;
   const [updated] = await ctx.db
     .update(artifacts)
     .set({
       title,
       description,
-      tags,
+      tags: request.tags ?? keepTags,
       routing,
       visibility: access.visibility,
       accessEpoch: access.narrowed ? sql`${artifacts.accessEpoch} + 1` : artifact.accessEpoch,
-      updatedAt: ctx.now(),
+      ...(update ? { updatedAt: ctx.now() } : {}),
     })
     .where(eq(artifacts.id, artifact.id))
     .returning();
@@ -691,7 +703,15 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
       ? { kind: 'team', id: request.teamId }
       : { kind: 'user', id: principal.user.id };
   const limit = await spaceLimit(ctx, space);
-  const warnings: PublishWarning[] = [];
+  // A new artifact named like a recent one in its space, and tags that look like typos of tags in use there.
+  const warnings: PublishWarning[] = await publishHints(
+    ctx,
+    artifact ?? { teamId: request.teamId ?? null, ownerId: principal.user.id },
+    {
+      title: artifact ? null : defaultTitle(request.kind, request.files, request.title),
+      tags: request.tags,
+    },
+  );
   const now = ctx.now();
   const uploadedBytes = Object.values(upload.pending).reduce((total, target) => total + target.size, 0);
   const run = ctx.db.transaction(async (tx) => {
@@ -826,7 +846,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
           versionSeq: sql`${artifacts.versionSeq} + 1`,
           storageBytes: sql`${artifacts.storageBytes} + ${addedBytes}`,
           description: request.description ?? artifact.description,
-          tags: request.tags ?? artifact.tags,
+          tags: request.tags ?? keepTags,
           routing: request.routing ?? artifact.routing,
           visibility: access.visibility,
           accessEpoch: access.narrowed ? sql`${artifacts.accessEpoch} + 1` : sql`${artifacts.accessEpoch}`,
@@ -876,7 +896,7 @@ export async function completeUpload(ctx: AppContext, principal: Principal, uplo
           storageBytes: sql`${artifacts.storageBytes} + ${addedBytes}`,
           title,
           description: request.description ?? artifact.description,
-          tags: request.tags ?? artifact.tags,
+          tags: request.tags ?? keepTags,
           routing: request.routing ?? artifact.routing,
           visibility: access.visibility,
           accessEpoch: access.narrowed ? sql`${artifacts.accessEpoch} + 1` : sql`${artifacts.accessEpoch}`,

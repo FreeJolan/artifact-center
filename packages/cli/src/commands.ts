@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import { ARTIFACT_ID_PATTERN } from '@artifact-center/core';
-import { CliError, type ParsedArgs, splitEmails } from './args';
+import { CliError, type ParsedArgs, splitEmails, splitTags } from './args';
 import { collect } from './collect';
 import { loadProfile, type Profile, tokenFromEnv, updateProfile } from './config';
 import { type Auth, authHeaders, CLI_VERSION, call, describeFetchError, USER_AGENT } from './http';
@@ -316,10 +316,15 @@ export async function whoami(server: string): Promise<Json> {
 }
 
 export async function list(server: string, args: ParsedArgs): Promise<Json> {
+  // Filters: --tag <tag> (repeated: all of them), --untagged, --search <text in the title or description>.
+  const tags = splitTags(args.lists.tag);
+  if (tags.length > 0 && args.options.untagged) {
+    throw new CliError('INVALID_ARGUMENT', 'Use either --tag or --untagged, not both.');
+  }
   const auth = await requireAuth(server, { startSignIn: false });
-  // Filters: --tag <tag>, --search <text in the title or description>.
   const filter = new URLSearchParams();
-  if (typeof args.options.tag === 'string') filter.set('tag', args.options.tag);
+  for (const tag of tags) filter.append('tag', tag);
+  if (args.options.untagged) filter.set('untagged', '1');
   if (typeof args.options.search === 'string') filter.set('q', args.options.search);
   const and = filter.size > 0 ? `&${filter}` : '';
   if (typeof args.options.team === 'string') {
@@ -361,6 +366,64 @@ export async function edit(server: string, args: ParsedArgs): Promise<Json> {
   }
   const auth = await requireAuth(server, { startSignIn: false });
   return authed<Json>(server, auth, 'PATCH', `/api/v1/artifacts/${parseArtifactRef(ref)}`, patch);
+}
+
+/**
+ * The tags in use, with how many artifacts have each and when one of them was last updated: mine, a team's (`--team`)
+ * or those shared with me (`--shared`). `--rename <tag> --to <new>` renames a tag on every artifact in that space
+ * (renaming to a tag in use merges the two).
+ */
+export async function tagsCommand(server: string, args: ParsedArgs): Promise<Json> {
+  const { rename, to, team, shared } = args.options;
+  if (rename !== undefined || to !== undefined) {
+    if (typeof rename !== 'string' || typeof to !== 'string' || shared) {
+      throw new CliError('INVALID_ARGUMENT', 'Usage: tags --rename <tag> --to <new name> [--team <team>]');
+    }
+    const auth = await requireAuth(server, { startSignIn: false });
+    const result = await authed<Json>(server, auth, 'POST', '/api/v1/tags/rename', {
+      from: rename,
+      to,
+      ...(typeof team === 'string' ? { team } : { scope: 'mine' }),
+    });
+    // Only one space was renamed: say where else the old name is still in use, so the agent can tell the user.
+    try {
+      const left = await authed<Json>(server, auth, 'POST', '/api/v1/tags/rename', { from: rename, to, dryRun: true });
+      const elsewhere = ((left.spaces ?? []) as Json[]).map((space) => ({
+        team: space.team?.slug ?? null,
+        count: space.count,
+      }));
+      if (elsewhere.length > 0) {
+        return {
+          ...result,
+          elsewhere,
+          note: `Other spaces still use "${result.from}": ${elsewhere.map((space) => `${space.team ? `team ${space.team}` : 'your personal space'} (${space.count})`).join(', ')}. Rename there with --team <team> if the user wants.`,
+        };
+      }
+    } catch (error) {
+      if (!(error instanceof CliError && error.code === 'TAG_NOT_FOUND')) throw error;
+    }
+    return result;
+  }
+  const auth = await requireAuth(server, { startSignIn: false });
+  const query = typeof team === 'string' ? `team=${encodeURIComponent(team)}` : shared ? 'scope=shared' : 'scope=mine';
+  const result = await authed<Json>(server, auth, 'GET', `/api/v1/tags?${query}`);
+  return { ok: true, tags: result.tags, untagged: result.untagged, total: result.total };
+}
+
+/** Adds or removes tags on one artifact without publishing; `edit --tags` replaces them all. */
+export async function tagCommand(server: string, args: ParsedArgs): Promise<Json> {
+  const ref = args.positional[1];
+  const add = splitTags(args.lists.add);
+  const remove = splitTags(args.lists.remove);
+  if (!ref || (add.length === 0 && remove.length === 0)) {
+    throw new CliError('INVALID_ARGUMENT', 'Usage: tag <link> [--add <tags>] [--remove <tags>]');
+  }
+  const id = parseArtifactRef(ref);
+  const auth = await requireAuth(server, { startSignIn: false });
+  const result = await authed<Json>(server, auth, 'POST', '/api/v1/artifacts/tags', { ids: [id], add, remove });
+  const failed = result.failed?.[0];
+  if (failed) throw new CliError(String(failed.code), String(failed.message));
+  return { ok: true, artifactId: id, tags: result.updated?.[0]?.tags ?? [], warnings: result.warnings ?? [] };
 }
 
 /** Views in the last 30 days (people who manage the artifact). */

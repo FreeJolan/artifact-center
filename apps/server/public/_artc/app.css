@@ -538,6 +538,25 @@ pre {
   background: var(--danger);
   color: var(--surface);
 }
+.toast.has-action {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.toast.has-action.toast-visible {
+  pointer-events: auto;
+}
+.toast-action {
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
 .overlay {
   position: fixed;
   inset: 0;
@@ -807,26 +826,26 @@ pre {
 .list-more {
   justify-self: center;
 }
+/* Rows. Comfortable (the default): type, title with description and tags, visibility, version, time. */
 .row {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) auto 44px 110px;
+  grid-template-columns: 48px minmax(0, 1fr) auto 44px 110px;
   align-items: center;
   gap: 12px;
   padding: 10px 14px;
-  border: 0;
   border-bottom: 1px solid var(--line);
-  background: transparent;
   color: var(--fg);
-  font: inherit;
-  text-align: left;
   cursor: pointer;
-  width: 100%;
+  min-width: 0;
 }
 .row:last-child {
   border-bottom: 0;
 }
 .row:hover {
   background: var(--sunken);
+}
+.row.is-picked {
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
 }
 .row.is-selected {
   background: var(--accent-soft);
@@ -836,10 +855,21 @@ pre {
   min-width: 0;
 }
 .row-title {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
   font-weight: 600;
+  text-align: left;
+  cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.row-title:hover {
+  color: var(--accent);
 }
 .row-sub {
   color: var(--muted);
@@ -1415,6 +1445,15 @@ pre {
   .row .row-meta {
     display: none;
   }
+  .view-grid .row .row-time {
+    display: inline;
+  }
+  .filters-main {
+    flex-wrap: wrap;
+  }
+  .list-tools {
+    margin-left: 0;
+  }
   .account-name,
   .hide-narrow {
     display: none;
@@ -1779,42 +1818,543 @@ pre {
   border-bottom: 0;
 }
 
-/* Descriptions and tags */
+/* Descriptions and tags. A tag's color is a hash of its name (tags.js): only its dot is colored, since the type badge
+   next to it is colored by file type. Mixing with --fg keeps the dots clear on light and dark backgrounds. */
 .row-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   margin-top: 4px;
+  min-width: 0;
 }
-.chip-tag {
-  font-weight: 500;
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
   background: var(--sunken);
   color: var(--muted);
-  border-color: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1;
   text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
 }
-a.chip-tag:hover {
+.tag-chip:hover {
+  background: var(--line);
   color: var(--fg);
 }
-.chip-tag.is-filter {
-  color: var(--fg);
-  padding-right: 4px;
+.tag-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.chip-clear {
+.tag-more {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 12px;
+}
+.tag-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--tone, var(--muted)) 85%, var(--fg));
+}
+.tone-0 {
+  --tone: #e03131;
+}
+.tone-1 {
+  --tone: #f76707;
+}
+.tone-2 {
+  --tone: #f59f00;
+}
+.tone-3 {
+  --tone: #74b816;
+}
+.tone-4 {
+  --tone: #12b886;
+}
+.tone-5 {
+  --tone: #1c7ed6;
+}
+.tone-6 {
+  --tone: #7950f2;
+}
+.tone-7 {
+  --tone: #e64980;
+}
+
+/* The type badge: the file type, its text and background mixed from the color of its kind. */
+.ftype {
+  --tone: #868e96;
+  flex: none;
   display: inline-grid;
   place-items: center;
-  color: inherit;
-  border-radius: 999px;
+  width: 44px;
+  height: 32px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--tone) 16%, var(--surface));
+  color: color-mix(in srgb, var(--tone) 62%, var(--fg));
+  font: 700 11px / 1 var(--mono);
+  letter-spacing: 0.03em;
 }
-.chip-clear svg {
-  width: 12px;
-  height: 12px;
+.ftype-text {
+  height: 22px;
+  border-radius: 6px;
+  font-size: 10.5px;
 }
-.filter-row {
+.ftype-large {
+  width: 76px;
+  height: 56px;
+  border-radius: 12px;
+  font-size: 16px;
+}
+.ftype.t-html {
+  --tone: #f76707;
+}
+.ftype.t-pdf {
+  --tone: #e03131;
+}
+.ftype.t-doc {
+  --tone: #1c7ed6;
+}
+.ftype.t-sheet {
+  --tone: #2f9e44;
+}
+.ftype.t-image {
+  --tone: #1098ad;
+}
+.ftype.t-media {
+  --tone: #d6336c;
+}
+.ftype.t-archive {
+  --tone: #c08a00;
+}
+.ftype.t-code {
+  --tone: #7048e8;
+}
+
+/* Over the list: the tag bar (tags of the list, most recently updated first), a second row within the tag picked,
+   and the grouping and display switches. */
+.filters {
+  display: grid;
+  gap: 8px;
+}
+.filters-main {
   display: flex;
-  gap: 6px;
-  margin: 0 0 8px;
+  align-items: flex-start;
+  gap: 12px;
 }
+.tag-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 360px;
+  min-width: 0;
+}
+.list-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex: none;
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  max-width: 260px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.filter-chip:hover {
+  background: var(--sunken);
+}
+.filter-chip.is-active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  color: var(--accent);
+}
+.filter-chip .icon {
+  width: 13px;
+  height: 13px;
+}
+.filter-chip.is-untagged {
+  border-style: dashed;
+}
+.chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chip-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.filter-chip.is-active .chip-count {
+  color: inherit;
+}
+.tag-refine .filter-chip {
+  height: 26px;
+  font-size: 12.5px;
+}
+.chip-split {
+  display: inline-flex;
+}
+.chip-split > .filter-chip {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.chip-split .chip-caret {
+  margin-left: -1px;
+  padding: 0 8px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.seg-button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.seg-button:hover {
+  color: var(--fg);
+}
+.seg-button.is-active {
+  background: var(--sunken);
+  color: var(--fg);
+  font-weight: 600;
+}
+.seg-button .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* Menus that open under a button (more tags, managing a tag, adding a tag to the selection). */
+.dropdown {
+  position: relative;
+  display: inline-flex;
+}
+.dropdown .menu {
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - 32px));
+}
+.menu-start {
+  left: 0;
+  right: auto;
+}
+.dropdown .menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.menu-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-count {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.menu-search {
+  padding: 2px 2px 6px;
+}
+.menu-options {
+  max-height: 300px;
+  overflow-y: auto;
+}
+.menu-hint {
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Time groups, and tag groups: the tag (click to show only it), how many, when, and "All N". */
+.group-label {
+  padding: 7px 14px 5px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.group-label.tag-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+}
+.group-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.group-name:hover {
+  color: var(--accent);
+}
+.group-meta {
+  white-space: nowrap;
+}
+.group-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.group-all:hover {
+  text-decoration: underline;
+}
+.group-all .icon {
+  width: 13px;
+  height: 13px;
+}
+
+/* Compact: one line per artifact, like a table. */
+.view-compact .row {
+  display: flex;
+  gap: 10px;
+  min-height: 40px;
+  padding: 5px 14px;
+}
+.view-compact .row-title {
+  flex: 0 1 auto;
+  min-width: 80px;
+  font-weight: 550;
+}
+.view-compact .row-tags {
+  flex: 1 1 0;
+  flex-wrap: nowrap;
+  margin: 0;
+  overflow: hidden;
+}
+.view-compact .row-time {
+  flex: none;
+  min-width: 84px;
+}
+
+/* Grid: a card per artifact with a large type badge. */
+.list.view-grid {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+.view-grid .group-label {
+  grid-column: 1 / -1;
+  padding: 6px 2px 0;
+  border: 0;
+  background: none;
+}
+.view-grid .row,
+.view-grid .row:last-child {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.view-grid .row.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.card-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  aspect-ratio: 16 / 9;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+}
+.card-file {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px 12px;
+}
+.view-grid .row-title {
+  max-height: calc(1.45em * 2);
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.card-meta .row-tags {
+  margin: 0;
+}
+.card-meta .row-time {
+  margin-left: auto;
+}
+
+/* Selecting artifacts: a checkbox over the type badge, shown on hover, on focus, or once something is selected. */
+.pick {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  justify-self: start;
+}
+.pick-box {
+  position: absolute;
+  inset: 0;
+  width: 18px;
+  height: 18px;
+  margin: auto;
+  opacity: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.list.is-picking .pick-box,
+.pick-box:focus-visible {
+  opacity: 1;
+}
+.list.is-picking .pick > .ftype,
+.pick:focus-within > .ftype {
+  visibility: hidden;
+}
+.card-pick {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  opacity: 0;
+}
+.card-pick .pick-box {
+  position: static;
+  opacity: 1;
+}
+.list.is-picking .card-pick,
+.card-pick:focus-within {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .row:hover .pick-box,
+  .row:hover .card-pick {
+    opacity: 1;
+  }
+  .row:hover .pick:has(.pick-box) > .ftype {
+    visibility: hidden;
+  }
+}
+/* On touch screens a tap on the badge opens the artifact until something is selected. */
+@media (hover: none) {
+  .list:not(.is-picking) .pick-box {
+    pointer-events: none;
+  }
+}
+.sel-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 8px 6px 14px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.sel-all {
+  width: 16px;
+  height: 16px;
+  margin: 0 2px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.sel-count {
+  margin-right: 6px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sel-grow {
+  flex: 1;
+}
+
 .detail-about {
   display: grid;
   gap: 6px;

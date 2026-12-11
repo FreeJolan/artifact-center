@@ -11,6 +11,8 @@ import {
   remove,
   replyCommand,
   restore,
+  tagCommand,
+  tagsCommand,
   teamsCommand,
   views,
   whoami,
@@ -45,8 +47,15 @@ Commands:
   whoami                     Show the server, sign-in state and storage use.
   list [--shared] [--all]    My artifacts; --shared: artifacts shared with me; --all: include deleted ones.
   list --team <team>         A team's artifacts.
-    --tag <tag>              Only artifacts with this tag.
+    --tag <tag>              Only artifacts with this tag (repeat it for artifacts with all of them).
+    --untagged               Only artifacts without tags.
     --search <text>          Only artifacts whose title or description has these words.
+  tags [--team <team>] [--shared]
+                             The tags in use, with how many artifacts have each, most recently used first.
+  tags --rename <tag> --to <new> [--team <team>]
+                             Rename a tag on every artifact in my space (or the team's); an existing name merges.
+  tag <link> [--add <tags>] [--remove <tags>]
+                             Add or remove tags without publishing (comma-separated).
   teams                      The teams I am in, with my role in each.
   comments [<link>] [--all]  Open comment threads on an artifact (--all: resolved ones too), or on everything I manage.
   reply <thread id> --text "<answer>" [--agent "<name>"]
@@ -127,6 +136,12 @@ export async function run(argv: string[]): Promise<{ output: Record<string, unkn
         break;
       case 'teams':
         output = await teamsCommand(server);
+        break;
+      case 'tags':
+        output = await tagsCommand(server, args);
+        break;
+      case 'tag':
+        output = await tagCommand(server, args);
         break;
       case 'comments':
         output = await commentsCommand(server, args);
