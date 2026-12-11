@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/FreeJolan/artifact-center/compare/v0.4.0...v0.5.0) (2026-12-11)
+
+
+### Features
+
+* a viewer made for reading, likes, and comments with formatting and images ([#53](https://github.com/FreeJolan/artifact-center/issues/53)) ([c2d0d57](https://github.com/FreeJolan/artifact-center/commit/c2d0d5706fa6b7d43f16b82d957459b7d11468c9))
+* tags in the lists: colors, filters, groups and bulk edits ([#52](https://github.com/FreeJolan/artifact-center/issues/52)) ([da5f8ac](https://github.com/FreeJolan/artifact-center/commit/da5f8ac2b5b42476ec69dabf58bc128b3dc2a272))
+
 ## [0.4.0](https://github.com/FreeJolan/artifact-center/compare/v0.3.0...v0.4.0) (2026-12-10)
 
 
