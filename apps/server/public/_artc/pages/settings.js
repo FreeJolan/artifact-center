@@ -1,4 +1,4 @@
-import { languagePreference, setLanguage, t } from '../i18n.js';
+import { languagePreference, locale, setLanguage, t } from '../i18n.js';
 import { api, copyText, dialog, fill, formatDateTime, formatTime, h, showError, storageMeter, toast } from '../lib.js';
 import { render, setTheme, signInUrl, state, storedTheme } from '../shell.js';
 import { cleanupForm } from './cleanup.js';
@@ -18,6 +18,71 @@ function choice(name, current, options, onChange) {
       ),
     ),
   );
+}
+
+/** Languages an artifact can have versions in (the same list as the server's). */
+export const CONTENT_LANGUAGES = ['en', 'zh', 'zh-hant', 'ja', 'ko', 'fr', 'de', 'es', 'pt', 'ru', 'it'];
+
+function languageName(lang) {
+  try {
+    return new Intl.DisplayNames([locale()], { type: 'language' }).of(lang.replace('-hant', '-Hant')) ?? lang;
+  } catch {
+    return lang;
+  }
+}
+
+/** Which language version to read, and heading navigation in the viewer for one's own artifacts. */
+function readingSettings() {
+  const preferences = state.me?.preferences ?? { toc: true, contentLang: null };
+  const save = async (change, input) => {
+    input.disabled = true;
+    try {
+      const result = await api('/settings/preferences', { method: 'PUT', body: change });
+      state.me.preferences = result.preferences;
+      toast(t('saved'));
+    } catch (error) {
+      showError(error);
+    } finally {
+      input.disabled = false;
+    }
+  };
+  const langSelect = h(
+    'select',
+    {
+      class: 'select',
+      id: 'content-lang',
+      onchange: () => save({ contentLang: langSelect.value }, langSelect),
+    },
+    h('option', { value: 'auto', selected: !preferences.contentLang }, t('viewer.followLanguage')),
+    CONTENT_LANGUAGES.map((lang) =>
+      h('option', { value: lang, selected: preferences.contentLang === lang }, languageName(lang)),
+    ),
+  );
+  const toc = h('input', {
+    type: 'checkbox',
+    id: 'own-toc',
+    checked: preferences.toc,
+    onchange: () => save({ toc: toc.checked }, toc),
+  });
+  return [
+    h(
+      'div',
+      { class: 'setting' },
+      h('label', { class: 'label', for: 'content-lang' }, t('settings.contentLanguage')),
+      h('div', {}, langSelect, h('p', { class: 'hint' }, t('settings.contentLanguageHint'))),
+    ),
+    h(
+      'div',
+      { class: 'setting' },
+      h('span', { class: 'label' }, t('viewer.tocSetting')),
+      h(
+        'div',
+        {},
+        h('label', { class: 'check-row', for: 'own-toc' }, toc, t('settings.toc')),
+        h('p', { class: 'hint' }, t('settings.tocHint')),
+      ),
+    ),
+  ];
 }
 
 export async function settingsPage() {
@@ -80,6 +145,7 @@ export async function settingsPage() {
       ),
     ),
     h('div', { class: 'setting' }, h('span', { class: 'label' }, t('theme.color')), colors),
+    readingSettings(),
   );
 
   const createToken = async () => {

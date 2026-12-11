@@ -14,6 +14,7 @@ import {
   tagCommand,
   tagsCommand,
   teamsCommand,
+  viewerSetting,
   views,
   whoami,
 } from './commands';
@@ -58,12 +59,15 @@ Commands:
                              Add or remove tags without publishing (comma-separated).
   teams                      The teams I am in, with my role in each.
   comments [<link>] [--all]  Open comment threads on an artifact (--all: resolved ones too), or on everything I manage.
+                             Images in comments are downloaded; each comment's \`images\` lists { url, file }.
   reply <thread id> --text "<answer>" [--agent "<name>"]
                              Answer a comment thread as me, labelled with the agent's name.
   info <link>                Details and version history.
   edit <link> [--title <title>] [--description <text>] [--tags <tags>]
                              Change the title, description or tags without publishing.
   views <link>               Who opened it in the last 30 days, and how often.
+  header <link> --off | --on The viewer opens it with its bars hidden (--off), or shown (--on, the default).
+  toc <link> --off | --on    Turn the viewer's heading navigation off or on for this artifact.
   remove <link> [--purge]    Delete (can be restored); --purge deletes permanently.
   restore <link>             Restore a deleted artifact.
   links <link> [--revoke <id>]
@@ -148,6 +152,10 @@ export async function run(argv: string[]): Promise<{ output: Record<string, unkn
         break;
       case 'reply':
         output = await replyCommand(server, args);
+        break;
+      case 'header':
+      case 'toc':
+        output = await viewerSetting(server, args, command);
         break;
       default:
         throw new CliError('INVALID_ARGUMENT', `Unknown command: ${command}. Run --help for the list.`);

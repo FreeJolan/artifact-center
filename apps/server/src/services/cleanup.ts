@@ -4,6 +4,7 @@ import { AppError } from '@artifact-center/core';
 import { artifacts, cleanupPolicies, teamMembers, teams, tempLinks, versionFiles, versions } from '@artifact-center/db';
 import { and, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import type { AppContext } from '../context';
+import { deleteArtifactImages } from './comment-images';
 import { releaseDomainsOf } from './domains';
 import { notify } from './notifications';
 import { getInstanceSettings, type Space } from './quotas';
@@ -286,9 +287,10 @@ export async function runCleanupPolicies(ctx: AppContext, deadline: number) {
           .returning({ id: artifacts.id });
         const ids = deleted.map((row) => row.id);
         if (ids.length > 0) await tx.delete(versionFiles).where(inArray(versionFiles.artifactId, ids));
-        return ids.length;
+        return ids;
       });
-      purged += gone;
+      await deleteArtifactImages(ctx, gone);
+      purged += gone.length;
       if (old.length < 200) break;
     }
   }

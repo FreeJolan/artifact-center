@@ -43,7 +43,8 @@ async function siteFrame(page: Page): Promise<Frame> {
 
 async function comment(page: Page, text: string) {
   await page.click('.comment-float');
-  await page.fill('.composer-anchor textarea', text);
+  // The rich editor (contenteditable), or the plain text box when it could not load.
+  await page.locator('.composer-anchor [contenteditable], .composer-anchor textarea').first().fill(text);
   await page.click('.composer-anchor button:has-text("Comment")');
   await page.waitForSelector(`.thread:has-text("${text}")`);
 }
@@ -84,7 +85,7 @@ describe('comments', () => {
     await page.waitForSelector('.thread.is-active');
 
     // A reply, then a new version without that passage: the thread says so.
-    await page.fill('.thread-foot textarea', 'Q3.');
+    await page.locator('.thread-foot [contenteditable]').fill('Q3.');
     await page.click('.thread-foot button:has-text("Reply")');
     await page.waitForSelector('.reply:has-text("Q3.")');
     await s.publish(

@@ -1,6 +1,6 @@
 // End-to-end: the bundled CLI, run as a separate process, against the real server listening on a local port.
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -169,6 +169,42 @@ describe('CLI', () => {
       expect.objectContaining({ body: 'Added one.', via: 'agent', agentName: 'Claude Code' }),
     ]);
     expect((await ac(['reply', thread.id])).error.code).toBe('INVALID_ARGUMENT');
+  });
+
+  it('downloads the images of comments for the agent to look at', async () => {
+    const web = await signIn(h, 'dev@team.example');
+    const id = link.split('/v/')[1];
+    const headers = { cookie: web, origin: base, 'sec-fetch-site': 'same-origin' };
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 7)]);
+    const uploaded = (await (
+      await h.fetch(`${base}/api/v1/artifacts/${id}/comment-images`, {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'image/png' },
+        body: png,
+      })
+    ).json()) as any;
+    await h.fetch(`${base}/api/v1/artifacts/${id}/comments`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ body: `It breaks here: ![screenshot](${uploaded.url})` }),
+    });
+    const thread = (await ac(['comments', link])).artifacts[0].threads.find((t: any) => t.body.includes('breaks'));
+    expect(thread.body).toBe(`It breaks here: ![screenshot](${base}${uploaded.url})`);
+    expect(thread.images).toEqual([{ url: `${base}${uploaded.url}`, file: expect.stringMatching(/\.png$/) }]);
+    expect(await readFile(thread.images[0].file)).toEqual(png);
+    expect((await stat(thread.images[0].file)).mode & 0o777).toBe(0o600);
+  });
+
+  it('sets how the viewer opens an artifact: bars hidden, heading navigation', async () => {
+    const hidden = await ac(['header', link, '--off']);
+    expect(hidden).toMatchObject({ ok: true, collapseHeader: true });
+    expect((await ac(['info', link])).artifact.collapseHeader).toBe(true);
+    expect((await ac(['header', link, '--on'])).collapseHeader).toBe(false);
+    expect((await ac(['toc', link, '--off'])).toc).toBe(false);
+    expect((await ac(['info', link])).artifact.toc).toBe(false);
+    expect((await ac(['toc', link, '--on'])).toc).toBe(true);
+    expect((await ac(['toc', link])).error.code).toBe('INVALID_ARGUMENT');
+    expect((await ac(['header', link, '--on', '--off'])).error.code).toBe('INVALID_ARGUMENT');
   });
 
   it('describes and tags artifacts, filters by them, and shows views', async () => {

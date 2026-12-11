@@ -42,6 +42,8 @@ const BOOLEAN_FLAGS = new Set([
   '--shared',
   '--all',
   '--purge',
+  '--on',
+  '--off',
   '--untagged',
   '--help',
   '--version',

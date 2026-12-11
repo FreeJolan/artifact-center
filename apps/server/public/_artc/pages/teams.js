@@ -388,6 +388,28 @@ export async function teamSettingsPage(slug) {
       ),
       h('p', { class: 'muted' }, `${team.slug} · ${t(`teams.role.${team.role}`)}`),
       admin ? h('section', { class: 'card' }, h('h2', { class: 'card-title' }, t('teams.name')), rename) : null,
+      admin
+        ? h(
+            'section',
+            { class: 'card' },
+            h('h2', { class: 'card-title' }, t('viewer.tocSetting')),
+            h(
+              'label',
+              { class: 'check-row' },
+              h('input', {
+                type: 'checkbox',
+                checked: team.toc !== false,
+                onchange: (event) =>
+                  act(
+                    () => api(`/teams/${slug}`, { method: 'PATCH', body: { toc: event.target.checked } }),
+                    t('saved'),
+                  ),
+              }),
+              t('teams.toc'),
+            ),
+            h('p', { class: 'hint' }, t('settings.tocHint')),
+          )
+        : null,
       team.storage
         ? h(
             'section',

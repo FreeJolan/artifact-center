@@ -146,8 +146,8 @@ async function sections(ctx: AppContext): Promise<Section[]> {
               '**已登录的设备**：你用来登录的每个浏览器或命令行工具，在登录时的 IP 地址和 User-Agent（浏览器或程序名）；命令行工具还会有它上报的电脑名称。你可以在“设置”里看到它们，并让任何一个退出登录。',
             ),
             both(
-              '**What you create**: files you publish and their titles, descriptions, tags and versions; comments and replies; teams, shares and temporary links; access tokens; and your settings, such as language, theme, notifications and webhooks.',
-              '**你创建的内容**：你发布的文件，以及它们的标题、描述、标签和版本；评论和回复；团队、分享和临时链接；访问令牌；以及你的设置，比如语言、主题、通知和 Webhook。',
+              '**What you create**: files you publish and their titles, descriptions, tags and versions; comments and replies, and the images you add to them; likes; teams, shares and temporary links; access tokens; and your settings, such as language, theme, notifications and webhooks.',
+              '**你创建的内容**：你发布的文件，以及它们的标题、描述、标签和版本；评论和回复，以及你放进评论的图片；点赞；团队、分享和临时链接；访问令牌；以及你的设置，比如语言、主题、通知和 Webhook。',
             ),
             both(
               '**Who opened what**: when someone opens an artifact, which one, when, and how they were let in. Signed-in people are recorded by account. Anonymous visitors are counted with a code computed from their IP address and user agent with a key that changes every day; the address itself is not stored.',
@@ -217,8 +217,8 @@ async function sections(ctx: AppContext): Promise<Section[]> {
               '产物发布时是私密的，只有你能打开；除非你把它分享给指定的人、发布到团队，或者打开任何人都能访问的链接。',
             ),
             both(
-              'People who can open an artifact see your name and picture as its publisher and as the author of your comments.',
-              '能打开产物的人，会看到你作为发布者和评论作者的姓名和头像。',
+              'People who can open an artifact see your name and picture as its publisher, as the author of your comments, and among the people who liked it.',
+              '能打开产物的人，会看到你作为发布者、评论作者和点赞的人的姓名和头像。',
             ),
             both(
               'The people who manage an artifact see who opened it and when.',

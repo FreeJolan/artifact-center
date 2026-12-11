@@ -3,10 +3,205 @@
 // drawn by the platform (Markdown, text, code) this module does it itself with the same anchors.
 import * as anchors from '../anchors.js';
 import { t } from '../i18n.js';
-import { api, dialog, fill, formatDateTime, formatTime, h, icon, showError, toast } from '../lib.js';
-import { renderCommentBody } from '../preview.js';
+import { api, apiUpload, dialog, fill, formatDateTime, formatTime, h, icon, showError, toast } from '../lib.js';
+import { commentImagePath, renderCommentBody } from '../preview.js';
 
 const REFRESH_MS = 30_000;
+const MAX_LENGTH = 5000;
+
+let editorKit = null;
+/** The rich editor (ProseMirror); null when it cannot load, and then comments are written in a plain text box. */
+function loadEditorKit() {
+  editorKit ??= import('../vendor/comment-kit.js').catch(() => null);
+  return editorKit;
+}
+
+/** GFM tables are shown but not edited in the rich editor: comments with one are edited as Markdown text. */
+const HAS_TABLE = /^\s*\|?.*\|.*\n\s*\|?\s*:?-{3,}/m;
+
+/**
+ * An input for a comment: the rich editor with an image button, or a plain text box when the editor is unavailable
+ * (or the comment has a table). The same input is kept across redraws of the panel, so text, cursor and undo stay.
+ */
+function commentInput(kit, { artifactId, placeholder, initial = '', onSubmit, onCancel }) {
+  const handlers = { onSubmit, onCancel };
+  if (!kit || HAS_TABLE.test(initial)) {
+    const area = h('textarea', {
+      class: 'input comment-input',
+      rows: 3,
+      maxlength: MAX_LENGTH,
+      placeholder,
+      'aria-label': placeholder,
+    });
+    area.value = initial;
+    area.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) handlers.onSubmit?.();
+      if (event.key === 'Escape' && handlers.onCancel) handlers.onCancel();
+    });
+    return {
+      el: area,
+      handlers,
+      markdown: () => area.value.trim(),
+      isEmpty: () => !area.value.trim(),
+      isUploading: () => false,
+      takeFailures: () => 0,
+      whenUploaded: async () => {},
+      focus: () => area.focus(),
+      destroy: () => {},
+    };
+  }
+  let destroyed = false;
+  const editor = kit.createEditor({
+    initial,
+    placeholder,
+    label: placeholder,
+    upload: async (file) => {
+      const result = await apiUpload(`/artifacts/${artifactId}/comment-images`, file);
+      if (destroyed) throw new Error('closed');
+      return result.url;
+    },
+    isAllowedImage: (src) => commentImagePath(src) !== null,
+    onError: (error) => {
+      if (!destroyed && error?.message !== 'closed') showError(error);
+    },
+    onSubmit: () => handlers.onSubmit?.(),
+    onCancel: handlers.onCancel ? () => handlers.onCancel?.() : undefined,
+  });
+  const el = h(
+    'div',
+    { class: 'comment-input-box' },
+    editor.dom,
+    h(
+      'div',
+      { class: 'comment-input-tools' },
+      h(
+        'button',
+        {
+          class: 'icon-button icon-button-small',
+          type: 'button',
+          'aria-label': t('comments.addImage'),
+          title: t('comments.addImage'),
+          onclick: () => editor.pickImage(),
+        },
+        icon('image'),
+      ),
+      h('span', { class: 'hint' }, t('comments.markdownHint')),
+    ),
+  );
+  return {
+    el,
+    handlers,
+    markdown: () => editor.markdown(),
+    isEmpty: () => editor.isEmpty(),
+    isUploading: () => editor.isUploading(),
+    takeFailures: () => editor.takeFailures(),
+    whenUploaded: () => editor.whenUploaded(),
+    focus: () => editor.focus(),
+    destroy: () => {
+      destroyed = true;
+      editor.destroy();
+    },
+  };
+}
+
+/** Shows a comment's images over the page; arrows go through the images of the same comment. */
+function openImage(images, start) {
+  let index = start;
+  const previous = document.activeElement;
+  const picture = h('img', { class: 'lightbox-image', alt: '' });
+  const counter = h('span', { class: 'lightbox-count' });
+  const original = h(
+    'a',
+    {
+      class: 'icon-button',
+      target: '_blank',
+      rel: 'noopener',
+      'aria-label': t('comments.imageOriginal'),
+      title: t('comments.imageOriginal'),
+    },
+    icon('external'),
+  );
+  const show = () => {
+    const img = images[index];
+    picture.src = img.getAttribute('src');
+    picture.alt = img.alt;
+    picture.classList.remove('is-full');
+    original.href = img.getAttribute('src');
+    counter.textContent = images.length > 1 ? `${index + 1} / ${images.length}` : '';
+  };
+  const step = (delta) => {
+    index = (index + delta + images.length) % images.length;
+    show();
+  };
+  const close = () => {
+    overlay.remove();
+    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('artc:leave', close);
+    if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+  };
+  const onKey = (event) => {
+    if (event.key === 'Escape') close();
+    else if (event.key === 'ArrowLeft' && images.length > 1) step(-1);
+    else if (event.key === 'ArrowRight' && images.length > 1) step(1);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const navButton = (delta, name, label) =>
+    images.length > 1
+      ? h(
+          'button',
+          { class: `lightbox-nav lightbox-${name}`, type: 'button', 'aria-label': label, onclick: () => step(delta) },
+          icon(delta < 0 ? 'back' : 'forward'),
+        )
+      : null;
+  // A picture larger than the window opens fitted; a click shows it at full size, scrollable.
+  picture.addEventListener('click', () => picture.classList.toggle('is-full'));
+  const closeButton = h(
+    'button',
+    { class: 'icon-button', type: 'button', 'aria-label': t('close'), onclick: close },
+    icon('close'),
+  );
+  const overlay = h(
+    'div',
+    {
+      class: 'lightbox',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': t('comments.image'),
+      onclick: (event) => {
+        if (event.target === overlay || event.target.classList.contains('lightbox-stage')) close();
+      },
+    },
+    h('div', { class: 'lightbox-bar' }, counter, original, closeButton),
+    h('div', { class: 'lightbox-stage' }, picture),
+    navButton(-1, 'prev', t('comments.imagePrevious')),
+    navButton(1, 'next', t('comments.imageNext')),
+  );
+  document.body.append(overlay);
+  document.addEventListener('keydown', onKey, true);
+  // Leaving the page (for example with Back) closes it: it lives outside the app's own content.
+  window.addEventListener('artc:leave', close, { once: true });
+  show();
+  closeButton.focus();
+}
+
+/** Comment images open over the page, by click or by Enter / Space on a focused image. */
+function wireImages(container) {
+  const images = () => [...container.querySelectorAll('img.comment-image')];
+  container.addEventListener('click', (event) => {
+    const img = event.target instanceof Element ? event.target.closest('img.comment-image') : null;
+    if (!img) return;
+    event.stopPropagation();
+    openImage(images(), images().indexOf(img));
+  });
+  container.addEventListener('keydown', (event) => {
+    const img = event.target instanceof Element ? event.target.closest('img.comment-image') : null;
+    if (!img || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    openImage(images(), images().indexOf(img));
+  });
+}
 
 function authorName(comment) {
   const person = comment.author?.name || comment.author?.email || t('comments.someone');
@@ -21,7 +216,19 @@ function authorName(comment) {
  * - `previewRoot`: the element holding a preview's text.
  * `place()` returns the current page ({ path, hash }); `onCount(n)` shows the open-thread count on the toolbar button.
  */
-export function attachComments({ artifact, version, body, stage, frame, origin, previewRoot, place, onCount, signal }) {
+export function attachComments({
+  artifact,
+  version,
+  body,
+  stage,
+  frame,
+  origin,
+  previewRoot,
+  place,
+  onCount,
+  signal,
+  beforeOpen,
+}) {
   let threads = [];
   let status = 'open';
   let found = new Set();
@@ -30,6 +237,54 @@ export function attachComments({ artifact, version, body, stage, frame, origin, 
   let open = false;
   /** The thread last focused (from the panel or by clicking its highlight); it stays marked across redraws. */
   let active = null;
+  /** Inputs by what they are for (`new:<quote>`, `page`, `reply:<thread>`, `edit:<comment>`), kept across redraws. */
+  const inputs = new Map();
+  /** Comments being edited. */
+  const editing = new Set();
+  let kit = null;
+  loadEditorKit().then((loaded) => {
+    kit = loaded;
+    if (signal?.aborted) return;
+    // Inputs made before the editor arrived are plain text boxes: the empty ones are swapped for editors.
+    for (const [key, input] of inputs) {
+      if (input.isEmpty() && !input.el.matches(':focus-within')) {
+        input.destroy();
+        inputs.delete(key);
+      }
+    }
+    draw();
+  });
+  const inputFor = (key, options) => {
+    let input = inputs.get(key);
+    if (!input) {
+      input = commentInput(kit, { artifactId: artifact.id, ...options });
+      inputs.set(key, input);
+    }
+    input.handlers.onSubmit = options.onSubmit;
+    input.handlers.onCancel = options.onCancel;
+    return input;
+  };
+  const dropInput = (key) => {
+    inputs.get(key)?.destroy();
+    inputs.delete(key);
+  };
+  /** Waits for images still uploading, then the Markdown to send, or null when there is nothing to send. */
+  const textOf = async (input) => {
+    if (input.isUploading()) {
+      input.takeFailures();
+      toast(t('comments.waitImages'));
+      await input.whenUploaded();
+      // An image that failed while we waited was taken out of the text: let the writer see that before sending.
+      if (input.takeFailures() > 0) return null;
+    }
+    const text = input.markdown();
+    if (!text) return null;
+    if (text.length > MAX_LENGTH) {
+      toast(t('comments.tooLong', { count: MAX_LENGTH }), 'error');
+      return null;
+    }
+    return text;
+  };
 
   const panel = h('aside', { class: 'comments', hidden: true, 'aria-label': t('comments.title') });
   body.append(panel);
@@ -114,7 +369,7 @@ export function attachComments({ artifact, version, body, stage, frame, origin, 
     floating.hidden = true;
     setOpen(true);
     draw();
-    panel.querySelector('.composer-anchor textarea')?.focus();
+    if (pending?.anchor) inputs.get(`new:${pending.anchor.exact}`)?.focus();
   });
 
   /** Messages from the site frame (forwarded by the viewer page after its origin checks). */
@@ -191,9 +446,10 @@ export function attachComments({ artifact, version, body, stage, frame, origin, 
       showError(error);
     }
   };
-  const act = async (fn, message) => {
+  const act = async (fn, message, onSuccess) => {
     try {
       await fn();
+      onSuccess?.();
       if (message) toast(message);
       await load();
     } catch (error) {
@@ -202,50 +458,69 @@ export function attachComments({ artifact, version, body, stage, frame, origin, 
   };
 
   // ---- Drawing the panel ----
-  const textarea = (placeholder) =>
-    h('textarea', { class: 'input comment-input', rows: 3, maxlength: 5000, placeholder, 'aria-label': placeholder });
-
+  let posting = false;
   const composer = (anchor, onDone) => {
-    const input = textarea(t(anchor ? 'comments.placeholderQuote' : 'comments.placeholderPage'));
+    const key = anchor ? `new:${anchor.exact}` : 'page';
+    // Selecting another passage keeps what was written and quotes the new passage.
+    if (anchor && !inputs.has(key)) {
+      const earlier = [...inputs.keys()].find((other) => other.startsWith('new:'));
+      if (earlier) {
+        inputs.set(key, inputs.get(earlier));
+        inputs.delete(earlier);
+      }
+    }
     const post = async () => {
-      const text = input.value.trim();
-      if (!text) return;
-      const where = anchor ? pending : here();
-      await act(
-        () =>
-          api(`/artifacts/${artifact.id}/comments`, {
-            method: 'POST',
-            body: { body: text, version, path: where.path, hash: where.hash || undefined, anchor: anchor ?? undefined },
-          }),
-        t('comments.posted'),
-      );
-      pending = null;
-      onDone?.();
+      if (posting) return;
+      posting = true;
+      try {
+        const text = await textOf(input);
+        if (!text) return;
+        const where = anchor ? pending : here();
+        await act(
+          () =>
+            api(`/artifacts/${artifact.id}/comments`, {
+              method: 'POST',
+              body: {
+                body: text,
+                version,
+                path: where.path,
+                hash: where.hash || undefined,
+                anchor: anchor ?? undefined,
+              },
+            }),
+          t('comments.posted'),
+          () => {
+            dropInput(key);
+            pending = null;
+            onDone?.();
+          },
+        );
+      } finally {
+        posting = false;
+      }
     };
-    input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) post();
+    const cancel = anchor
+      ? () => {
+          dropInput(key);
+          pending = null;
+          draw();
+        }
+      : null;
+    const input = inputFor(key, {
+      placeholder: t(anchor ? 'comments.placeholderQuote' : 'comments.placeholderPage'),
+      onSubmit: post,
+      onCancel: cancel,
     });
     return h(
       'div',
-      { class: `composer${anchor ? ' composer-anchor' : ''}` },
+      { class: `composer${anchor ? ' composer-anchor' : ''}`, dataset: { input: key } },
       anchor ? h('blockquote', { class: 'comment-quote' }, anchor.exact) : null,
-      input,
+      input.el,
       h(
         'div',
         { class: 'composer-actions' },
-        anchor
-          ? h(
-              'button',
-              {
-                class: 'button button-small button-plain',
-                type: 'button',
-                onclick: () => {
-                  pending = null;
-                  draw();
-                },
-              },
-              t('cancel'),
-            )
+        cancel
+          ? h('button', { class: 'button button-small button-plain', type: 'button', onclick: cancel }, t('cancel'))
           : null,
         h('button', { class: 'button button-small button-primary', type: 'button', onclick: post }, t('comments.post')),
       ),
@@ -254,9 +529,49 @@ export function attachComments({ artifact, version, body, stage, frame, origin, 
 
   const commentView = (comment, thread) => {
     const bodyEl = h('div', { class: 'comment-body' });
-    renderCommentBody(comment.body).then((fragment) => fill(bodyEl, fragment));
+    const key = `edit:${comment.id}`;
+    if (editing.has(comment.id)) {
+      const cancel = () => {
+        editing.delete(comment.id);
+        dropInput(key);
+        draw();
+      };
+      const save = async () => {
+        if (posting) return;
+        posting = true;
+        try {
+          const text = await textOf(input);
+          if (!text) return;
+          await act(
+            () => api(`/comments/${comment.id}`, { method: 'PATCH', body: { body: text } }),
+            t('saved'),
+            () => {
+              editing.delete(comment.id);
+              dropInput(key);
+            },
+          );
+        } finally {
+          posting = false;
+        }
+      };
+      const input = inputFor(key, { placeholder: '', initial: comment.body, onSubmit: save, onCancel: cancel });
+      fill(
+        bodyEl,
+        input.el,
+        h(
+          'div',
+          { class: 'composer-actions' },
+          h('button', { class: 'button button-small button-plain', type: 'button', onclick: cancel }, t('cancel')),
+          h('button', { class: 'button button-small button-primary', type: 'button', onclick: save }, t('save')),
+        ),
+      );
+      bodyEl.dataset.input = key;
+    } else {
+      renderCommentBody(comment.body, comment.images ?? []).then((fragment) => fill(bodyEl, fragment));
+      wireImages(bodyEl);
+    }
     const actions = [];
-    if (comment.canEdit) {
+    if (comment.canEdit && !editing.has(comment.id)) {
       actions.push(
         h(
           'button',
@@ -264,35 +579,9 @@ export function attachComments({ artifact, version, body, stage, frame, origin, 
             class: 'link-button',
             type: 'button',
             onclick: () => {
-              const input = textarea('');
-              input.value = comment.body;
-              fill(
-                bodyEl,
-                input,
-                h(
-                  'div',
-                  { class: 'composer-actions' },
-                  h(
-                    'button',
-                    { class: 'button button-small button-plain', type: 'button', onclick: () => draw() },
-                    t('cancel'),
-                  ),
-                  h(
-                    'button',
-                    {
-                      class: 'button button-small button-primary',
-                      type: 'button',
-                      onclick: () =>
-                        act(
-                          () => api(`/comments/${comment.id}`, { method: 'PATCH', body: { body: input.value } }),
-                          t('saved'),
-                        ),
-                    },
-                    t('save'),
-                  ),
-                ),
-              );
-              input.focus();
+              editing.add(comment.id);
+              draw();
+              inputs.get(key)?.focus();
             },
           },
           t('comments.edit'),
@@ -342,15 +631,23 @@ export function attachComments({ artifact, version, body, stage, frame, origin, 
   };
 
   const threadView = (thread) => {
-    const replyInput = textarea(t('comments.placeholderReply'));
-    const sendReply = () => {
-      const text = replyInput.value.trim();
-      if (!text) return;
-      act(() => api(`/comments/${thread.id}/replies`, { method: 'POST', body: { body: text } }), t('comments.posted'));
+    const key = `reply:${thread.id}`;
+    const sendReply = async () => {
+      if (posting) return;
+      posting = true;
+      try {
+        const text = await textOf(replyInput);
+        if (!text) return;
+        await act(
+          () => api(`/comments/${thread.id}/replies`, { method: 'POST', body: { body: text } }),
+          t('comments.posted'),
+          () => dropInput(key),
+        );
+      } finally {
+        posting = false;
+      }
     };
-    replyInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) sendReply();
-    });
+    const replyInput = inputFor(key, { placeholder: t('comments.placeholderReply'), onSubmit: sendReply });
     const missing = thread.anchor && onThisPage(thread) && !found.has(thread.id);
     return h(
       'article',
@@ -358,7 +655,7 @@ export function attachComments({ artifact, version, body, stage, frame, origin, 
         class: `thread${thread.resolved ? ' is-resolved' : ''}`,
         dataset: { thread: thread.id },
         onclick: (event) => {
-          if (event.target.closest('button, textarea, a')) return;
+          if (event.target.closest('button, textarea, a, .comment-input-box, img')) return;
           focusThread(thread.id);
           showInPage(thread.id);
         },
@@ -373,8 +670,8 @@ export function attachComments({ artifact, version, body, stage, frame, origin, 
       thread.replies.map((reply) => h('div', { class: 'reply' }, commentView(reply, false))),
       h(
         'div',
-        { class: 'thread-foot' },
-        replyInput,
+        { class: 'thread-foot', dataset: { input: key } },
+        replyInput.el,
         h(
           'div',
           { class: 'composer-actions' },
@@ -401,9 +698,9 @@ export function attachComments({ artifact, version, body, stage, frame, origin, 
 
   const draw = () => {
     if (!open) return;
-    // Keep what someone is typing.
-    const typing = panel.contains(document.activeElement) && document.activeElement?.value;
-    if (typing) return;
+    // Inputs are kept across redraws; the one being typed in gets the focus back.
+    const typingIn = document.activeElement?.closest?.('[data-input]')?.dataset.input ?? null;
+    const scroll = panel.scrollTop;
     const mine = threads.filter(onThisPage);
     const others = threads.filter((th) => !onThisPage(th));
     fill(
@@ -437,12 +734,20 @@ export function attachComments({ artifact, version, body, stage, frame, origin, 
       mine.map(threadView),
       others.length ? h('h3', { class: 'section-title' }, t('comments.otherPages', { count: others.length })) : null,
       others.map(threadView),
-      h('details', { class: 'page-comment' }, h('summary', {}, t('comments.onWholePage')), composer(null)),
+      h(
+        'details',
+        { class: 'page-comment', open: inputs.has('page') && !inputs.get('page').isEmpty() },
+        h('summary', {}, t('comments.onWholePage')),
+        composer(null),
+      ),
     );
+    panel.scrollTop = scroll;
     markActive();
+    if (typingIn && panel.contains(document.activeElement) === false) inputs.get(typingIn)?.focus();
   };
 
   const setOpen = (value) => {
+    if (value && !open) beforeOpen?.();
     open = value;
     panel.hidden = !open;
     body.classList.toggle('has-comments', open);
@@ -452,14 +757,20 @@ export function attachComments({ artifact, version, body, stage, frame, origin, 
   };
 
   load();
+  // Not while someone is typing in the panel: a redraw would interrupt an input method's composition.
   const timer = setInterval(() => {
-    if (open && !(panel.contains(document.activeElement) && document.activeElement?.value)) load();
+    const typing = panel.contains(document.activeElement) && document.activeElement.closest('[data-input]');
+    if (open && !typing) load();
   }, REFRESH_MS);
   signal?.addEventListener('abort', () => {
     clearInterval(timer);
+    for (const input of inputs.values()) input.destroy();
     anchors.highlight('artc-comment', []);
     anchors.highlight('artc-comment-active', []);
   });
 
-  return { toggle: () => setOpen(!open), onFrameMessage, isOpen: () => open };
+  /** Something written and not sent yet (text in an input, or an image still uploading). */
+  const hasDraft = () => [...inputs.values()].some((input) => !input.isEmpty() || input.isUploading());
+
+  return { toggle: () => setOpen(!open), open: () => setOpen(true), onFrameMessage, isOpen: () => open, hasDraft };
 }

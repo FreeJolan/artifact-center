@@ -12,7 +12,8 @@ Your agent runs one command; the link stays the same when it publishes an update
 - **Versions.** Every update adds a version behind the same link; unchanged content is detected; old versions can be made the latest again.
 - **Private by default.** Share with people by email (they sign in to view), send a temporary link that expires, or let anyone with the link open the latest version.
 - **Teams.** Publish into a team space: members manage its artifacts, viewers read them, and removing someone cuts their access at once.
-- **Comments.** Select text in a page to comment on it. Threads follow the text into later versions, and agents read and answer them from the CLI.
+- **A viewer made for reading.** Contents built from a page's headings with links to each section, the description and tags behind the title, likes, a notice when a newer version is out, fullscreen, and bars that hide so the artifact gets the whole window.
+- **Comments.** Select text in a page to comment on it, with formatting as you type and pasted images. Threads follow the text into later versions, and agents read and answer them from the CLI, screenshots included.
 - **Notifications.** An inbox for shares, comments, answers and team invitations, with optional email and webhooks for Slack, Feishu or any JSON receiver.
 - **Find and tidy up.** Descriptions and search; colored tags to filter by (several at once), group the list by, and add, rename or merge across many artifacts at once; compact, comfortable and grid views; access logs that show who opened an artifact; cleanup rules for old versions, unused artifacts and the trash; storage limits per person and per team; statistics for administrators.
 - **Previews.** Sites and pages run in the viewer; Markdown, code, JSON, CSV, text, PDF, images, audio, video and ZIP listings are shown in the browser.

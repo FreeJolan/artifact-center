@@ -35,11 +35,14 @@ import {
   teamRoleOf,
 } from './access';
 import { purgeAt } from './cleanup';
+import { deleteArtifactImages } from './comment-images';
 import { openThreadCounts } from './comments';
 import { releaseDomainsOf } from './domains';
+import { likeCounts, likeSummary } from './likes';
 import { notify } from './notifications';
 import { accessExpandForbidden, insertVersionFiles } from './publish';
 import { teamBySlug, teamNotFound } from './teams';
+import { spaceToc } from './viewer';
 
 const PAGE_SIZE = 50;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -89,13 +92,11 @@ function summary(
   };
 }
 
-/** Adds each artifact's count of open comment threads. */
+/** Adds each artifact's count of open comment threads and of likes. */
 async function withThreadCounts(ctx: AppContext, list: ArtifactSummary[]) {
-  const counts = await openThreadCounts(
-    ctx,
-    list.map((item) => item.id),
-  );
-  return list.map((item) => ({ ...item, openThreads: counts.get(item.id) ?? 0 }));
+  const ids = list.map((item) => item.id);
+  const [counts, liked] = await Promise.all([openThreadCounts(ctx, ids), likeCounts(ctx, ids)]);
+  return list.map((item) => ({ ...item, openThreads: counts.get(item.id) ?? 0, likes: liked.get(item.id) ?? 0 }));
 }
 
 /** Cursor: the updated_at and id of the last item on the previous page. */
@@ -329,6 +330,7 @@ export async function getArtifactDetail(ctx: AppContext, principal: Principal | 
     .from(artifactLanguages)
     .where(eq(artifactLanguages.artifactId, artifact.id))
     .orderBy(artifactLanguages.lang);
+  const tocInSpace = await spaceToc(ctx, artifact);
   return {
     ...summary(ctx, artifact, ownerInfo, team ?? null),
     /** The main line's language, when the publisher named it. */
@@ -344,6 +346,13 @@ export async function getArtifactDetail(ctx: AppContext, principal: Principal | 
     ownerImage: ownerInfo ? (owner?.image ?? null) : null,
     routing: artifact.routing,
     keep: artifact.keep,
+    /** The viewer opens with its bars hidden until the reader shows them. */
+    collapseHeader: artifact.collapseHeader,
+    /** Whether the viewer draws heading navigation: on in the space and not turned off for this artifact. */
+    toc: tocInSpace && artifact.toc,
+    /** This artifact's own switch, for people who manage it (heading navigation also needs the space's). */
+    tocSetting: manage ? { artifact: artifact.toc, space: tocInSpace } : null,
+    likes: await likeSummary(ctx, artifact.id, principal?.user.id ?? null, insider || manage),
     purgeAt: manage ? await purgeAt(ctx, artifact.deletedAt) : null,
     isOwner,
     canManage: manage,
@@ -376,6 +385,16 @@ export async function updateArtifact(ctx: AppContext, principal: Principal, id: 
     }
     patch.keep = body.keep;
   }
+  for (const field of ['collapseHeader', 'toc'] as const) {
+    if (body[field] === undefined) continue;
+    if (typeof body[field] !== 'boolean') {
+      throw new AppError(400, 'INVALID_SETTINGS', {
+        en: `${field} must be true or false.`,
+        zh: `${field} 必须是 true 或 false。`,
+      });
+    }
+    patch[field] = body[field];
+  }
   if (body.description !== undefined) patch.description = normalizeDescription(body.description ?? '');
   if (body.tags !== undefined) patch.tags = normalizeTags(body.tags ?? []);
   if (body.routing !== undefined) {
@@ -403,7 +422,8 @@ export async function updateArtifact(ctx: AppContext, principal: Principal, id: 
     }
   }
   if (Object.keys(patch).length > 0) {
-    // The description and tags only help find the artifact: changing them is not an update, so lists keep their order.
+    // The description and tags only help find the artifact, and the viewer settings only say how it is shown: changing
+    // them is not an update, so lists keep their order.
     const update = Object.keys(patch).some((key) => !NOT_AN_UPDATE.has(key));
     await ctx.db
       .update(artifacts)
@@ -414,7 +434,7 @@ export async function updateArtifact(ctx: AppContext, principal: Principal, id: 
 }
 
 /** Fields whose changes leave the artifact's update time alone. */
-const NOT_AN_UPDATE = new Set(['description', 'tags']);
+const NOT_AN_UPDATE = new Set(['description', 'tags', 'collapseHeader', 'toc']);
 
 export async function updateShares(ctx: AppContext, principal: Principal, id: string, body: Record<string, unknown>) {
   const artifact = await loadManaged(ctx, id, principal);
@@ -573,5 +593,6 @@ export async function purgeArtifact(ctx: AppContext, principal: Principal, id: s
     await tx.delete(versionFiles).where(eq(versionFiles.artifactId, artifact.id));
     await tx.delete(artifacts).where(eq(artifacts.id, artifact.id));
   });
+  await deleteArtifactImages(ctx, [artifact.id]);
   return { ok: true, id: artifact.id, purged: true };
 }

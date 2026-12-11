@@ -107,7 +107,8 @@ function saveChoice(key, value) {
 }
 
 /** A tag's colored dot: the same color for the same tag everywhere. */
-function tagDot(tag) {
+/** A tag's color, from its name (the same everywhere). */
+export function tagDot(tag) {
   return h('span', { class: `tag-dot tone-${tagTone(tag)}`, 'aria-hidden': 'true' });
 }
 
@@ -304,6 +305,15 @@ function artifactRow(item, { view, hide, owner, selected, pick, onSelect, onTag 
     owner && item.owner
       ? h('span', { class: 'row-sub' }, t('list.by', { name: item.owner.name || item.owner.email }))
       : null;
+  const likes =
+    item.likes > 0
+      ? h(
+          'span',
+          { class: 'row-meta row-likes', title: t('likes.count', { count: item.likes }) },
+          icon('like'),
+          String(item.likes),
+        )
+      : null;
   // Private is the usual case: compact rows and cards only point out the others.
   const notPrivate = item.blocked || item.visibility !== 'private' ? visibilityChip(item) : null;
   const row = h('div', {
@@ -331,7 +341,7 @@ function artifactRow(item, { view, hide, owner, selected, pick, onSelect, onTag 
         { class: 'card-body' },
         title,
         by,
-        h('div', { class: 'card-meta' }, tagChips(item.tags, { hide, limit: 2, onTag }), notPrivate, time),
+        h('div', { class: 'card-meta' }, tagChips(item.tags, { hide, limit: 2, onTag }), notPrivate, likes, time),
       ),
     );
   }
@@ -357,7 +367,7 @@ function artifactRow(item, { view, hide, owner, selected, pick, onSelect, onTag 
       by,
       tagChips(item.tags, { hide, onTag }),
     ),
-    visibilityChip(item),
+    h('span', { class: 'row-badges' }, likes, visibilityChip(item)),
     h('span', { class: 'row-meta' }, `v${item.latestVersion}`),
     time,
   );
