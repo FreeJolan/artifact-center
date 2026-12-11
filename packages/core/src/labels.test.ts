@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeDescription, normalizeTags } from './labels';
+import { normalizeDescription, normalizeTag, normalizeTags, similarTags, withinOneEdit } from './labels';
 
 describe('descriptions', () => {
   it('keep paragraphs and drop control characters', () => {
@@ -17,6 +17,24 @@ describe('tags', () => {
     expect(normalizeTags('Report, q3 #Finance，report')).toEqual(['report', 'q3', 'finance']);
     expect(normalizeTags(['设计', 'v1.2', 'a_b-c'])).toEqual(['设计', 'v1.2', 'a_b-c']);
     expect(normalizeTags('')).toEqual([]);
+  });
+  it('take one tag where one is expected', () => {
+    expect(normalizeTag(' #Launch ')).toBe('launch');
+    expect(() => normalizeTag('a, b')).toThrow(/A tag is/);
+    expect(() => normalizeTag('', 'to')).toThrow(/to must be one tag/);
+    expect(() => normalizeTag(['a'])).toThrow();
+  });
+  it('point out likely typos of tags in use', () => {
+    expect(withinOneEdit('report', 'reprot')).toBe(true);
+    expect(withinOneEdit('report', 'reports')).toBe(true);
+    expect(withinOneEdit('report', 'repor')).toBe(true);
+    expect(withinOneEdit('report', 'repast')).toBe(false);
+    expect(withinOneEdit('abcdef', 'badcef')).toBe(false);
+    const existing = ['report', 'roadmap', 'ui'];
+    expect(similarTags(['reprot', 'roadmaps', 'report', 'uk', 'finance'], existing)).toEqual([
+      { tag: 'reprot', existing: 'report' },
+      { tag: 'roadmaps', existing: 'roadmap' },
+    ]);
   });
   it('refuse odd characters, long tags and too many', () => {
     expect(() => normalizeTags(['a/b'])).toThrow(/a\/b/);

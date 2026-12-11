@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CliError, parseArgs, splitEmails } from './args';
+import { CliError, parseArgs, splitEmails, splitTags } from './args';
 import { normalizeServer } from './config';
 import { responseError } from './http';
 
@@ -13,7 +13,16 @@ describe('parseArgs', () => {
     expect(parseArgs(['deploy', 'dist', '--update', 'x', '--title=Hi there', '--private'])).toEqual({
       positional: ['deploy', 'dist'],
       options: { update: 'x', title: 'Hi there', private: true },
+      lists: { update: ['x'], title: ['Hi there'] },
     });
+  });
+
+  it('keeps every value of a repeated option', () => {
+    const parsed = parseArgs(['list', '--tag', 'a', '--tag=B,c', '--untagged']);
+    expect(parsed.options).toEqual({ tag: 'B,c', untagged: true });
+    expect(splitTags(parsed.lists.tag)).toEqual(['a', 'b', 'c']);
+    expect(splitTags(['#x, y', 'x'])).toEqual(['x', 'y']);
+    expect(splitTags(undefined)).toEqual([]);
   });
 
   it('rejects unknown flags, missing values and values on boolean flags', () => {

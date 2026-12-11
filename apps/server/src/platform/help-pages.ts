@@ -175,8 +175,8 @@ export function guidePages(f: GuideFacts): GuidePage[] {
           {
             list: [
               both(
-                '**My artifacts**: everything in your personal space. Search titles and descriptions, or type `#tag`. Click one to open its details: preview, who can open it, temporary links, versions, views and comments.',
-                '**我的产物**：你个人空间里的所有产物。可以搜索标题和描述，或者输入 `#标签` 筛选。点一项打开详情：预览、谁能打开、临时链接、版本、访问记录和评论。',
+                '**My artifacts**: everything in your personal space. Search titles and descriptions, or filter by tags in the tag bar. Click one to open its details: preview, who can open it, temporary links, versions, views and comments.',
+                '**我的产物**：你个人空间里的所有产物。可以搜索标题和描述，或者在标签栏里按标签筛选。点一项打开详情：预览、谁能打开、临时链接、版本、访问记录和评论。',
               ),
               both(
                 '**Shared with me**: artifacts other people shared with your email address.',
@@ -276,8 +276,8 @@ export function guidePages(f: GuideFacts): GuidePage[] {
         blocks: [
           {
             p: both(
-              `Agents that cannot run commands can use the MCP server at \`${mcpUrl}\` instead. It can publish, list, show details, delete and restore, show views, and read and answer comments.`,
-              `不能运行命令的 Agent 可以改用 MCP 服务，地址是 \`${mcpUrl}\`。它能发布、列出产物、看详情、删除和恢复、看访问记录，以及读评论和回复。`,
+              `Agents that cannot run commands can use the MCP server at \`${mcpUrl}\` instead. It can publish, list, tag, show details, delete and restore, show views, and read and answer comments.`,
+              `不能运行命令的 Agent 可以改用 MCP 服务，地址是 \`${mcpUrl}\`。它能发布、列出产物、打标签、看详情、删除和恢复、看访问记录，以及读评论和回复。`,
             ),
           },
           {
@@ -428,8 +428,42 @@ export function guidePages(f: GuideFacts): GuidePage[] {
                 '更新时不传就保留原来的；`--tags ""` 会清空标签。',
               ),
               both(
-                'Change them without publishing: in the details, or with `edit <link> --title … --description … --tags …`.',
-                '不发布新版本也能改：在详情里改，或者用 `edit <链接> --title … --description … --tags …`。',
+                'Change them without publishing: in the details, or with `edit <link> --title … --description … --tags …`. `tag <link> --add … --remove …` adds or removes tags without touching the others.',
+                '不发布新版本也能改：在详情里改，或者用 `edit <链接> --title … --description … --tags …`。`tag <链接> --add … --remove …` 只加上或去掉几个标签，别的不动。',
+              ),
+              both(
+                'When a new artifact has the same title as one updated in the same space in the last 7 days, or a new tag looks like a typo of one in use, your agent is told and asks you whether that was meant.',
+                '新产物和同一空间里最近 7 天更新过的产物同名，或者新标签像是已有标签打错了，Agent 会收到提醒，并问你是不是这个意思。',
+              ),
+            ],
+          },
+          {
+            p: both(
+              'In the lists of the web app, tags help you find and sort artifacts:',
+              '在网页端的列表里，标签帮你查找和整理产物：',
+            ),
+          },
+          {
+            list: [
+              both(
+                '**The tag bar** above the list shows the tags in use, the most recently updated first, each with a color of its own. Pick one to show only those artifacts; a second row then narrows them further by their other tags. **Untagged** shows the artifacts without tags.',
+                '列表上方的 **标签栏** 列出在用的标签，最近有更新的在前，每个标签有自己的颜色。选一个只看这些产物；第二行可以再按它们的其他标签缩小范围。**没有标签** 只看没打标签的产物。',
+              ),
+              both(
+                '**By tag** groups the list: one group per tag with its latest artifacts. An artifact with several tags is in each of their groups. The display can be compact, comfortable or a grid; the list remembers both choices.',
+                '**按标签** 把列表分组：每个标签一组，列出最近的几个产物。有几个标签的产物在每一组里都有。显示方式有紧凑、宽松和网格；这两个选择都会记住。',
+              ),
+              both(
+                'Select artifacts with the box over their type (Shift-click selects a range) to add or remove a tag on all of them at once; the message after it can undo the change.',
+                '用类型标识上的勾选框选中产物（按住 Shift 可以连选），一次给它们加上或去掉一个标签；改完的提示里可以撤销。',
+              ),
+              both(
+                'The menu next to the tag you picked renames it, or removes it from every artifact, in all the spaces you manage. Renaming to a tag in use merges the two. The confirmation says how many artifacts change in each space.',
+                '选中的标签旁边的菜单可以给它改名，或者从所有产物上去掉，范围是你能管理的所有空间。改成已有的标签就是合并。确认时会写出每个空间改动几个产物。',
+              ),
+              both(
+                'In **Untagged**, a button copies a request you can paste to your agent: it proposes tags from the titles and applies them once you agree.',
+                '在 **没有标签** 里，有个按钮会复制一段请求，发给你的 Agent：它按标题建议标签，你同意后再打上。',
               ),
             ],
           },
@@ -1259,8 +1293,24 @@ export function guidePages(f: GuideFacts): GuidePage[] {
                 cmd('list --team <team>', 'A team’s artifacts.', '团队的产物。'),
                 cmd(
                   'list --tag <tag> --search <words>',
-                  'Only artifacts with this tag, or with these words in the title or description.',
-                  '只列出有这个标签、或者标题和描述里有这些词的产物。',
+                  'Only artifacts with this tag (repeat `--tag` for all of several), or with these words in the title or description.',
+                  '只列出有这个标签（重复 `--tag` 是要同时有这几个）、或者标题和描述里有这些词的产物。',
+                ),
+                cmd('list --untagged', 'Only artifacts without tags.', '只列出没有标签的产物。'),
+                cmd(
+                  'tags [--team <team>]',
+                  'The tags in use, with how many artifacts have each.',
+                  '在用的标签，以及每个标签有几个产物。',
+                ),
+                cmd(
+                  'tags --rename <tag> --to <new>',
+                  'Rename a tag on every artifact in your space (or the team’s with `--team`); a name in use merges the two.',
+                  '给你空间里（加 `--team` 是团队空间里）所有产物上的这个标签改名；改成已有的名字就是合并。',
+                ),
+                cmd(
+                  'tag <link> --add <tags> --remove <tags>',
+                  'Add or remove tags without publishing.',
+                  '不发布新版本，加上或去掉标签。',
                 ),
                 cmd('teams', 'The teams I am in, and my role in each.', '我所在的团队和我在其中的角色。'),
                 cmd('info <link>', 'Details and version history.', '详情和版本历史。'),

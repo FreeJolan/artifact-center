@@ -60,7 +60,19 @@ describe('the MCP server', () => {
     });
     expect(notified.status).toBe(202);
     const tools = (await rpc('tools/list')).body.result.tools.map((tool: any) => tool.name);
-    expect(tools).toEqual(['publish', 'list', 'info', 'remove', 'restore', 'views', 'comments', 'reply', 'whoami']);
+    expect(tools).toEqual([
+      'publish',
+      'list',
+      'tags',
+      'tag',
+      'info',
+      'remove',
+      'restore',
+      'views',
+      'comments',
+      'reply',
+      'whoami',
+    ]);
     expect((await rpc('nope')).body.error.code).toBe(-32601);
   });
 
@@ -125,5 +137,26 @@ describe('the MCP server', () => {
     expect((await rpc('ping', {}, 'wrong-token')).status).toBe(401);
     expect((await rpc('ping', {}, key, { origin: 'https://evil.example' })).status).toBe(403);
     expect((await h.fetch(`${h.appUrl}/mcp`)).status).toBe(405);
+  });
+
+  it('lists tags in use, tags an artifact, and filters by several tags or none', async () => {
+    const page = (text: string) => [{ path: 'index.html', text: `<!doctype html><title>${text}</title>` }];
+    const both = (await call('publish', { files: page('Both'), tags: ['alpha', 'beta'] })).structuredContent;
+    await call('publish', { files: page('Alpha only'), tags: ['alpha'] });
+    const none = (await call('publish', { files: page('No tags') })).structuredContent;
+    const tags = (await call('tags')).structuredContent;
+    expect(tags.tags.map((entry: any) => [entry.tag, entry.count])).toEqual([
+      ['alpha', 2],
+      ['beta', 1],
+    ]);
+    const listed = (await call('list', { tags: ['alpha', 'beta'] })).structuredContent;
+    expect(listed.artifacts.map((item: any) => item.id)).toEqual([both.artifactId]);
+    const untagged = (await call('list', { untagged: true })).structuredContent;
+    expect(untagged.artifacts.map((item: any) => item.id)).toContain(none.artifactId);
+    const tagged = (await call('tag', { link: none.viewUrl, add: ['alphas'] })).structuredContent;
+    expect(tagged).toMatchObject({ tags: ['alphas'], warnings: [{ code: 'TAG_SIMILAR', existing: 'alpha' }] });
+    const refused = await call('tag', { link: 'zzzzzzzzzzzz', add: ['x'] });
+    expect(refused).toMatchObject({ isError: true });
+    expect(refused.content[0]!.text).toContain('ARTIFACT_NOT_FOUND');
   });
 });

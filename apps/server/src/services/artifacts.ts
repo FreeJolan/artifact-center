@@ -19,7 +19,7 @@ import {
   versionFiles,
   versions,
 } from '@artifact-center/db';
-import { and, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
 import { type Principal, requirePublisher } from '../auth/principal';
 import type { AppContext } from '../context';
 import {
@@ -111,7 +111,7 @@ function cursorOf(row: ArtifactRow): string {
 }
 
 /** Matches the words of `q` (all of them) in the title or the description, or `q` as an artifact ID. */
-function searchCondition(q: string | undefined) {
+export function searchCondition(q: string | undefined) {
   const words = (q ?? '').trim().slice(0, 200).split(/\s+/).filter(Boolean).slice(0, 8);
   if (words.length === 0) return undefined;
   const like = (word: string) => `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -121,103 +121,126 @@ function searchCondition(q: string | undefined) {
   );
 }
 
-export async function listArtifacts(
+export type ListScope = 'mine' | 'shared' | 'team';
+
+/**
+ * The artifacts of a list, as a condition on the artifacts table: the personal space, the artifacts shared with the
+ * person, or a team's space (for its members). Deleted artifacts are a list of their own; the shared list never has
+ * deleted or blocked ones.
+ */
+export async function scopeCondition(
   ctx: AppContext,
   principal: Principal,
-  options: {
-    scope: 'mine' | 'shared' | 'team';
-    team?: string;
-    deleted: boolean;
-    cursor?: string;
-    /** Only artifacts with this tag. */
-    tag?: string;
-    /** Text in the title or the description, or the artifact ID. */
-    q?: string;
-  },
-) {
-  const cursor = parseCursor(options.cursor);
-  const after = and(
-    cursor
-      ? or(lt(artifacts.updatedAt, cursor.at), and(eq(artifacts.updatedAt, cursor.at), lt(artifacts.id, cursor.id)))
-      : undefined,
-    options.tag ? sql`${artifacts.tags} @> ARRAY[${options.tag.toLowerCase()}]::text[]` : undefined,
-    searchCondition(options.q),
-  );
+  options: { scope: ListScope; team?: string; deleted: boolean },
+): Promise<SQL> {
+  const deleted = options.deleted ? isNotNull(artifacts.deletedAt) : isNull(artifacts.deletedAt);
   if (options.scope === 'team') {
     const team = options.team ? await teamBySlug(ctx, options.team) : null;
     if (!team || !(await teamRoleOf(ctx, team.id, principal.user.id))) throw teamNotFound(options.team ?? '');
-    const rows = await ctx.db
-      .select({ artifact: artifacts, owner: { id: userTable.id, name: userTable.name, email: userTable.email } })
-      .from(artifacts)
-      .innerJoin(userTable, eq(userTable.id, artifacts.ownerId))
-      .where(
-        and(
-          eq(artifacts.teamId, team.id),
-          options.deleted ? isNotNull(artifacts.deletedAt) : isNull(artifacts.deletedAt),
-          after,
-        ),
-      )
-      .orderBy(desc(artifacts.updatedAt), desc(artifacts.id))
-      .limit(PAGE_SIZE + 1);
-    const page = rows.slice(0, PAGE_SIZE);
-    const space = { slug: team.slug, name: team.name };
-    return {
-      artifacts: await withThreadCounts(
-        ctx,
-        page.map((row) => summary(ctx, row.artifact, row.owner, space)),
-      ),
-      nextCursor: rows.length > PAGE_SIZE ? cursorOf(page[page.length - 1]!.artifact) : null,
-    };
+    return and(eq(artifacts.teamId, team.id), deleted)!;
   }
-  if (options.scope === 'mine') {
-    const rows = await ctx.db
-      .select()
-      .from(artifacts)
-      .where(
-        and(
-          eq(artifacts.ownerId, principal.user.id),
-          isNull(artifacts.teamId),
-          options.deleted ? isNotNull(artifacts.deletedAt) : isNull(artifacts.deletedAt),
-          after,
-        ),
-      )
-      .orderBy(desc(artifacts.updatedAt), desc(artifacts.id))
-      .limit(PAGE_SIZE + 1);
-    const page = rows.slice(0, PAGE_SIZE);
-    return {
-      artifacts: await withThreadCounts(
-        ctx,
-        page.map((row) => summary(ctx, row, null)),
-      ),
-      nextCursor: rows.length > PAGE_SIZE ? cursorOf(page[page.length - 1]!) : null,
-    };
-  }
-  const rows = await ctx.db
+  if (options.scope === 'mine')
+    return and(eq(artifacts.ownerId, principal.user.id), isNull(artifacts.teamId), deleted)!;
+  const shared = ctx.db
+    .select({ id: artifactShares.artifactId })
+    .from(artifactShares)
+    .where(eq(artifactShares.email, principal.user.email));
+  return and(inArray(artifacts.id, shared), isNull(artifacts.deletedAt), isNull(artifacts.blockedAt))!;
+}
+
+/** Artifacts with every one of `tags`, or with none at all (`untagged`). */
+export function tagCondition(tags: string[] | undefined, untagged = false): SQL | undefined {
+  if (untagged) return sql`cardinality(${artifacts.tags}) = 0`;
+  const wanted = [...new Set((tags ?? []).map((tag) => tag.trim().replace(/^#/, '').toLowerCase()).filter(Boolean))];
+  if (wanted.length === 0) return undefined;
+  return sql`${artifacts.tags} @> ARRAY[${sql.join(
+    wanted.map((tag) => sql`${tag}`),
+    sql`, `,
+  )}]::text[]`;
+}
+
+/** Adds the file name of each single-file artifact's latest version: the lists show its type. */
+async function withFileNames<T extends ArtifactSummary>(ctx: AppContext, list: T[]) {
+  const files = list.filter((item) => item.kind === 'file');
+  const rows =
+    files.length > 0
+      ? await ctx.db
+          .select({ id: versionFiles.artifactId, path: versionFiles.path })
+          .from(versionFiles)
+          .where(
+            or(
+              ...files.map((item) =>
+                and(eq(versionFiles.artifactId, item.id), eq(versionFiles.version, item.latestVersion)),
+              ),
+            ),
+          )
+      : [];
+  const names = new Map(rows.map((row) => [row.id, row.path.slice(row.path.lastIndexOf('/') + 1)]));
+  return list.map((item) => ({ ...item, fileName: names.get(item.id) ?? null }));
+}
+
+/** Artifacts with their publisher and team, for {@link summarizeListed}. */
+export function selectListed(ctx: AppContext) {
+  return ctx.db
     .select({
       artifact: artifacts,
       owner: { id: userTable.id, name: userTable.name, email: userTable.email },
       team: { slug: teams.slug, name: teams.name },
     })
-    .from(artifactShares)
-    .innerJoin(artifacts, eq(artifacts.id, artifactShares.artifactId))
+    .from(artifacts)
     .innerJoin(userTable, eq(userTable.id, artifacts.ownerId))
-    .leftJoin(teams, eq(teams.id, artifacts.teamId))
+    .leftJoin(teams, eq(teams.id, artifacts.teamId));
+}
+
+interface ListedRow {
+  artifact: ArtifactRow;
+  owner: { id: string; name: string; email: string };
+  team: { slug: string; name: string } | null;
+}
+
+/** The summaries the lists show, with open comment threads and file names, in the order of `rows`. */
+export async function summarizeListed(ctx: AppContext, scope: ListScope, rows: ListedRow[]) {
+  const list = rows.map((row) =>
+    // The personal list is the viewer's own: no publisher to show.
+    summary(ctx, row.artifact, scope === 'mine' ? null : row.owner, row.team),
+  );
+  return withFileNames(ctx, await withThreadCounts(ctx, list));
+}
+
+export async function listArtifacts(
+  ctx: AppContext,
+  principal: Principal,
+  options: {
+    scope: ListScope;
+    team?: string;
+    deleted: boolean;
+    cursor?: string;
+    /** Only artifacts with all of these tags. */
+    tags?: string[];
+    /** Only artifacts without tags. */
+    untagged?: boolean;
+    /** Text in the title or the description, or the artifact ID. */
+    q?: string;
+  },
+) {
+  const where = await scopeCondition(ctx, principal, options);
+  const cursor = parseCursor(options.cursor);
+  const rows = await selectListed(ctx)
     .where(
       and(
-        eq(artifactShares.email, principal.user.email),
-        isNull(artifacts.deletedAt),
-        isNull(artifacts.blockedAt),
-        after,
+        where,
+        cursor
+          ? or(lt(artifacts.updatedAt, cursor.at), and(eq(artifacts.updatedAt, cursor.at), lt(artifacts.id, cursor.id)))
+          : undefined,
+        tagCondition(options.tags, options.untagged),
+        searchCondition(options.q),
       ),
     )
     .orderBy(desc(artifacts.updatedAt), desc(artifacts.id))
     .limit(PAGE_SIZE + 1);
   const page = rows.slice(0, PAGE_SIZE);
   return {
-    artifacts: await withThreadCounts(
-      ctx,
-      page.map((row) => summary(ctx, row.artifact, row.owner, row.team?.slug ? row.team : null)),
-    ),
+    artifacts: await summarizeListed(ctx, options.scope, page),
     nextCursor: rows.length > PAGE_SIZE ? cursorOf(page[page.length - 1]!.artifact) : null,
   };
 }
@@ -345,7 +368,7 @@ export async function updateArtifact(ctx: AppContext, principal: Principal, id: 
   if (body.title !== undefined) {
     const title = normalizeTitle(body.title, '');
     if (!title) throw new AppError(400, 'INVALID_TITLE', { en: 'The title cannot be empty.', zh: '标题不能为空。' });
-    patch.title = title;
+    if (title !== artifact.title) patch.title = title;
   }
   if (body.keep !== undefined) {
     if (typeof body.keep !== 'boolean') {
@@ -380,13 +403,18 @@ export async function updateArtifact(ctx: AppContext, principal: Principal, id: 
     }
   }
   if (Object.keys(patch).length > 0) {
+    // The description and tags only help find the artifact: changing them is not an update, so lists keep their order.
+    const update = Object.keys(patch).some((key) => !NOT_AN_UPDATE.has(key));
     await ctx.db
       .update(artifacts)
-      .set({ ...patch, updatedAt: ctx.now() })
+      .set(update ? { ...patch, updatedAt: ctx.now() } : patch)
       .where(eq(artifacts.id, artifact.id));
   }
   return getArtifactDetail(ctx, principal, id);
 }
+
+/** Fields whose changes leave the artifact's update time alone. */
+const NOT_AN_UPDATE = new Set(['description', 'tags']);
 
 export async function updateShares(ctx: AppContext, principal: Principal, id: string, body: Record<string, unknown>) {
   const artifact = await loadManaged(ctx, id, principal);

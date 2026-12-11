@@ -40,9 +40,11 @@ describe('descriptions and tags', () => {
     const updated = await publish(h, cli, page('Q3 revenue v2'), { artifactId: id });
     expect(updated.body).toMatchObject({ version: 2, description: 'Revenue by region,\n\nfor the board' });
     expect(updated.body.tags).toEqual(['finance', 'q3']);
-    // Unchanged content still applies new labels.
+    // Unchanged content still applies new labels, which do not count as an update.
+    const before = (await call('GET', `/artifacts/${id}`)).body.artifact.updatedAt;
     const relabeled = await publish(h, cli, page('Q3 revenue v2'), { artifactId: id, tags: '' });
     expect(relabeled.body).toMatchObject({ unchanged: true, tags: [] });
+    expect((await call('GET', `/artifacts/${id}`)).body.artifact.updatedAt).toBe(before);
   });
 
   it('are changed without publishing, by people who manage the artifact', async () => {

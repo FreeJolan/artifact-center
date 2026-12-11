@@ -97,6 +97,12 @@ const ICONS = {
   menu: 'M4 7h16M4 12h16M4 17h16',
   globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
   help: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.5 9.5a2.5 2.5 0 1 1 3.4 2.33c-.55.22-.9.75-.9 1.34V14M12 17.2v.1',
+  chevron: 'M7 10l5 5 5-5',
+  right: 'M10 7l5 5-5 5',
+  plus: 'M12 5v14M5 12h14',
+  lines: 'M4 6h16M4 10h16M4 14h16M4 18h16',
+  rows: 'M4 5h16v6H4zM4 13h16v6H4z',
+  grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
 };
 
 export function icon(name, label) {
@@ -114,16 +120,34 @@ export function icon(name, label) {
 }
 
 let toastTimer;
-export function toast(message, kind = 'info') {
+/** A short message at the bottom of the page. `action` ({ label, onClick }) adds a button, such as "Undo". */
+export function toast(message, kind = 'info', action = null) {
   let el = document.getElementById('toast');
   if (!el) {
     el = h('div', { id: 'toast', role: 'status', 'aria-live': 'polite' });
     document.body.append(el);
   }
-  el.className = `toast toast-${kind} toast-visible`;
+  const hide = () => el.classList.remove('toast-visible');
+  el.className = `toast toast-${kind} toast-visible${action ? ' has-action' : ''}`;
   el.textContent = message;
+  if (action) {
+    el.append(
+      h(
+        'button',
+        {
+          class: 'toast-action',
+          type: 'button',
+          onclick: () => {
+            hide();
+            action.onClick();
+          },
+        },
+        action.label,
+      ),
+    );
+  }
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('toast-visible'), kind === 'error' ? 6000 : 2800);
+  toastTimer = setTimeout(hide, kind === 'error' || action ? 6000 : 2800);
 }
 
 export function showError(error) {

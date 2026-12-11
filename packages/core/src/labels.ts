@@ -65,3 +65,60 @@ export function normalizeTags(value: unknown): string[] {
   }
   return tags;
 }
+
+/** One tag, normalized like {@link normalizeTags}. `field` names the input in the error. */
+export function normalizeTag(value: unknown, field = 'tag'): string {
+  const tags = typeof value === 'string' ? normalizeTags([value]) : [];
+  if (tags.length !== 1) {
+    throw new AppError(400, 'INVALID_TAGS', { en: `${field} must be one tag.`, zh: `${field} 必须是一个标签。` });
+  }
+  return tags[0]!;
+}
+
+/** Tags shorter than this are not compared for typos: short names (`ui`, `api`, `app`) differ by design. */
+const SIMILAR_TAG_MIN_LENGTH = 5;
+
+/** Whether `a` becomes `b` with at most one inserted, removed or replaced character, or two adjacent ones swapped. */
+export function withinOneEdit(a: string, b: string): boolean {
+  if (a === b) return true;
+  const left = [...a];
+  const right = [...b];
+  if (Math.abs(left.length - right.length) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < left.length && j < right.length) {
+    if (left[i] === right[j]) {
+      i += 1;
+      j += 1;
+      continue;
+    }
+    edits += 1;
+    if (edits > 1) return false;
+    if (left.length === right.length && left[i] === right[j + 1] && left[i + 1] === right[j]) {
+      i += 2;
+      j += 2;
+    } else if (left.length > right.length) i += 1;
+    else if (right.length > left.length) j += 1;
+    else {
+      i += 1;
+      j += 1;
+    }
+  }
+  return edits + (left.length - i) + (right.length - j) <= 1;
+}
+
+/**
+ * New tags that look like a typo of a tag already in use: one character added, missing, wrong, or two swapped. Tags
+ * already in use, and short ones, are left alone.
+ */
+export function similarTags(tags: string[], existing: Iterable<string>): Array<{ tag: string; existing: string }> {
+  const known = [...new Set(existing)];
+  const found: Array<{ tag: string; existing: string }> = [];
+  for (const tag of tags) {
+    if (known.includes(tag) || [...tag].length < SIMILAR_TAG_MIN_LENGTH) continue;
+    const match = known.find((other) => [...other].length >= SIMILAR_TAG_MIN_LENGTH && withinOneEdit(tag, other));
+    if (match) found.push({ tag, existing: match });
+  }
+  return found;
+}
