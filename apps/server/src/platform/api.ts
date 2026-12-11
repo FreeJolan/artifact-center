@@ -44,6 +44,7 @@ import {
 } from '../services/artifacts';
 import { assignTeamBucket, bucketStore, createBucket, deleteBucket, listBuckets } from '../services/buckets';
 import { getPolicy, runCleanupPolicies, setPolicy } from '../services/cleanup';
+import { serveImage, sweepImages, uploadImage } from '../services/comment-images';
 import {
   createThread,
   deleteComment,
@@ -61,6 +62,7 @@ import {
   maintainDomains,
   removeDomain,
 } from '../services/domains';
+import { listLikes, setLike } from '../services/likes';
 import { createLink, deleteOldLinks, listLinks, revokeLink } from '../services/links';
 import {
   getSettings,
@@ -95,6 +97,7 @@ import {
   teamBySlug,
 } from '../services/teams';
 import { setOwnTheme, themeSettings } from '../services/theme';
+import { getPreferences, latestVersions, relatedByTag, setPreferences } from '../services/viewer';
 import { pruneAccessLog, viewedInViewer, viewsOf } from '../services/views';
 
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
@@ -283,8 +286,21 @@ export function createApi(ctx: AppContext) {
       via: principal.via,
       canPublish: principal.user.role !== 'viewer',
       storage: await storageOf(ctx, { kind: 'user', id: principal.user.id }),
+      preferences: await getPreferences(ctx, principal.user.id),
       version: ctx.version,
     });
+  });
+
+  // Reading preferences: heading navigation for one's own artifacts, and the language version to read.
+  api.get('/settings/preferences', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json({ ok: true, preferences: await getPreferences(ctx, principal.user.id) });
+  });
+
+  api.put('/settings/preferences', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    webOnly(principal);
+    return c.json(await setPreferences(ctx, principal.user.id, await readJson(c)));
   });
 
   // ---------- Publishing ----------
@@ -374,6 +390,28 @@ export function createApi(ctx: AppContext) {
         lang: normalizeLang(c.req.query('lang')),
       }),
     );
+  });
+
+  // The viewer asks for the latest version numbers while it shows a latest version, to say when a newer one is out.
+  api.get('/artifacts/:id/latest', async (c) => {
+    const principal = await getPrincipal(ctx, c.req.raw.headers);
+    return c.json(await latestVersions(ctx, principal, c.req.param('id')));
+  });
+
+  api.get('/artifacts/:id/related', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await relatedByTag(ctx, principal, c.req.param('id')));
+  });
+
+  // ---------- Likes ----------
+  api.post('/artifacts/:id/like', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await setLike(ctx, principal, c.req.param('id'), await readJson(c)));
+  });
+
+  api.get('/artifacts/:id/likes', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await listLikes(ctx, principal, c.req.param('id')));
   });
 
   api.patch('/artifacts/:id', async (c) => {
@@ -474,6 +512,20 @@ export function createApi(ctx: AppContext) {
       userIds: await threadWatchers(ctx, artifact),
     });
     return c.json({ ok: true, id: comment.id });
+  });
+
+  // Images in comments: the request body is the image itself.
+  api.post('/artifacts/:id/comment-images', async (c) => {
+    const principal = await requirePrincipal(ctx, c);
+    return c.json(await uploadImage(ctx, principal, c.req.param('id'), c.req.header('content-type'), c.req.raw.body));
+  });
+
+  api.get('/comment-images/:id', async (c) => {
+    const principal = await getPrincipal(ctx, c.req.raw.headers);
+    const response = await serveImage(ctx, principal, c.req.param('id'), c.req.header('if-none-match'));
+    // Set through the context, so that the API's own `no-store` does not replace them.
+    for (const [name, value] of response.headers) c.header(name, value);
+    return response.status === 304 ? c.body(null, 304) : c.body(response.body!, 200);
   });
 
   api.get('/comments', async (c) => {
@@ -1146,6 +1198,7 @@ export async function runHourlyCleanup(ctx: AppContext) {
   const views = await pruneAccessLog(ctx, started + 150_000);
   const cleanup = await runCleanupPolicies(ctx, started + 200_000);
   const reclaimed = await reclaimStorage(ctx, started + 260_000);
+  const commentImages = await sweepImages(ctx, started + 270_000);
   const domains = await maintainDomains(ctx);
   return {
     uploads: removedUploads,
@@ -1158,6 +1211,7 @@ export async function runHourlyCleanup(ctx: AppContext) {
     views,
     cleanup,
     reclaimed,
+    commentImages,
     domains,
   };
 }

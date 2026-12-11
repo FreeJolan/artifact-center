@@ -409,24 +409,88 @@ export async function renderPreview(kind, data, directUrl) {
   return frame(data, directUrl, h('pre', { class: 'plain-text' }, data.text));
 }
 
-const COMMENT_TAGS = ['p', 'br', 'em', 'strong', 'del', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote', 'a'];
+const COMMENT_TAGS = [
+  'p',
+  'br',
+  'em',
+  'strong',
+  'del',
+  's',
+  'code',
+  'pre',
+  'ul',
+  'ol',
+  'li',
+  'blockquote',
+  'a',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'hr',
+  'img',
+  'table',
+  'thead',
+  'tbody',
+  'tr',
+  'th',
+  'td',
+];
 
-/** A comment body: a small Markdown subset as sanitized DOM (links open in a new tab; nothing else is loaded). */
-export async function renderCommentBody(text) {
+/** Images comments may show: the ones uploaded to this platform's comments, never other sites (see comment-images). */
+export const COMMENT_IMAGE_RE = /^\/api\/v1\/comment-images\/[0-9a-z]{20}$/;
+
+export function commentImagePath(src) {
+  let path = src ?? '';
+  if (path.startsWith(`${location.origin}/`)) path = path.slice(location.origin.length);
+  return COMMENT_IMAGE_RE.test(path) ? path : null;
+}
+
+/**
+ * A comment body: Markdown as sanitized DOM. Links open in a new tab. Images show only when they were uploaded to
+ * comments here and the server found them in the body (`images`, the ids it checked); others become their description,
+ * so reading a comment never calls another site or shows an image the server did not check.
+ */
+export async function renderCommentBody(text, images = []) {
+  const checked = new Set(images);
   const kit = await loadKit();
   const purifier = kit.DOMPurify(window);
   purifier.addHook('afterSanitizeAttributes', (node) => {
-    if (node.tagName !== 'A') return;
-    const href = node.getAttribute('href') ?? '';
-    if (/^https?:/i.test(href)) {
-      node.setAttribute('target', '_blank');
-      node.setAttribute('rel', 'noopener noreferrer');
-    } else node.removeAttribute('href');
+    if (node.tagName === 'A') {
+      const href = node.getAttribute('href') ?? '';
+      if (/^(https?:|mailto:)/i.test(href)) {
+        node.setAttribute('target', '_blank');
+        node.setAttribute('rel', 'noopener noreferrer');
+      } else node.removeAttribute('href');
+    }
+    if (node.tagName === 'IMG') {
+      const path = commentImagePath(node.getAttribute('src'));
+      if (path && checked.has(path.slice(path.lastIndexOf('/') + 1))) node.setAttribute('src', path);
+      else node.removeAttribute('src');
+    }
   });
-  return purifier.sanitize(kit.marked.parse(text, { gfm: true, breaks: true, async: false }), {
+  const fragment = purifier.sanitize(kit.marked.parse(text, { gfm: true, breaks: true, async: false }), {
     ALLOWED_TAGS: COMMENT_TAGS,
-    ALLOWED_ATTR: ['href'],
+    ALLOWED_ATTR: ['href', 'src', 'alt'],
     ALLOW_DATA_ATTR: false,
     RETURN_DOM_FRAGMENT: true,
   });
+  for (const img of fragment.querySelectorAll('img')) {
+    if (!img.hasAttribute('src')) {
+      const alt = img.getAttribute('alt');
+      img.replaceWith(document.createTextNode(alt ? `[${alt}]` : ''));
+      continue;
+    }
+    img.setAttribute('loading', 'lazy');
+    img.setAttribute('tabindex', '0');
+    img.setAttribute('role', 'button');
+    img.classList.add('comment-image');
+  }
+  for (const table of fragment.querySelectorAll('table')) {
+    const wrap = document.createElement('div');
+    wrap.className = 'comment-table';
+    table.replaceWith(wrap);
+    wrap.append(table);
+  }
+  return fragment;
 }

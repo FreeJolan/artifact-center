@@ -25,6 +25,31 @@ export async function api(path, { method = 'GET', body, base = '/api/v1' } = {})
   } catch {
     throw new ApiError(0, 'NETWORK_ERROR', t('error.network'));
   }
+  return readResponse(response);
+}
+
+/** Posts a file as the request body (comment images); gives up after `timeoutMs`. */
+export async function apiUpload(path, blob, { timeoutMs = 120_000 } = {}) {
+  let response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'accept-language': locale(),
+        'content-type': blob.type || 'application/octet-stream',
+      },
+      body: blob,
+      credentials: 'same-origin',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', t('error.network'));
+  }
+  return readResponse(response);
+}
+
+async function readResponse(response) {
   let data = null;
   try {
     data = await response.json();
@@ -86,6 +111,7 @@ const ICONS = {
   external: 'M14 4h6v6M20 4l-9 9M18 13v7H4V6h7',
   close: 'M6 6l12 12M18 6L6 18',
   back: 'M15 18l-6-6 6-6',
+  forward: 'M9 6l6 6-6 6',
   search: 'M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM20 20l-4-4',
   lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
   link: 'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
@@ -97,6 +123,13 @@ const ICONS = {
   menu: 'M4 7h16M4 12h16M4 17h16',
   globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
   help: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.5 9.5a2.5 2.5 0 1 1 3.4 2.33c-.55.22-.9.75-.9 1.34V14M12 17.2v.1',
+  caret: 'M8 10l4 4 4-4',
+  collapse: 'M6 15l6-6 6 6',
+  expand: 'M6 9l6 6 6-6',
+  fullscreen: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
+  toc: 'M4 6h2M9 6h11M4 12h2M11 12h9M4 18h2M11 18h9',
+  like: 'M7 11v9H4v-9zM7 11l4-7c1.5 0 2.5 1 2.2 2.6L12.6 10H18a2 2 0 0 1 2 2.3l-1.2 6A2 2 0 0 1 16.8 20H7',
+  image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5v.1',
   chevron: 'M7 10l5 5 5-5',
   right: 'M10 7l5 5-5 5',
   plus: 'M12 5v14M5 12h14',

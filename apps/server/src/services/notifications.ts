@@ -19,6 +19,7 @@ import type { AppContext } from '../context';
 import type { EmailMessage } from '../lib/email';
 import { checkWebhookUrl, feishuSign, postWebhook, signature, WebhookError } from '../lib/webhook';
 import { type ArtifactRow, artifactLinks, canRead, loadArtifact } from './access';
+import { IMAGE_PATH_PREFIX, imageIdsIn } from './comment-images';
 
 export const EMAIL_DEFAULTS: EmailPreferences = {
   'share.added': true,
@@ -52,7 +53,11 @@ export interface NotifyEvent {
 type Data = Record<string, string | number | null>;
 
 function excerpt(text: string, max = 280): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
+  // Images in comments become a word: the excerpt is plain text, and image addresses need a sign-in anyway.
+  const flat = text
+    .replace(/!\[[^\]]*\]\([^)]*\/api\/v1\/comment-images\/[0-9a-z]+[^)]*\)/gi, '[image]')
+    .replace(/\s+/g, ' ')
+    .trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
@@ -377,7 +382,14 @@ function webhookBody(format: WebhookFormat, event: NotifyEvent, data: Data, secr
     artifact: event.artifact ? { id: event.artifact.id, title: event.artifact.title, url: data.url } : null,
     team: event.team ? { slug: event.team.slug, name: event.team.name } : null,
     comment: event.comment
-      ? { id: event.comment.id, body: event.comment.body, quote: event.comment.quote ?? null, url: data.url }
+      ? {
+          id: event.comment.id,
+          // Images as full addresses (they open for people who can read the artifact, after signing in).
+          body: event.comment.body.split(IMAGE_PATH_PREFIX).join(`${ctx.config.appUrl}${IMAGE_PATH_PREFIX}`),
+          images: imageIdsIn(event.comment.body).map((id) => `${ctx.config.appUrl}${IMAGE_PATH_PREFIX}${id}`),
+          quote: event.comment.quote ?? null,
+          url: data.url,
+        }
       : null,
     text: line.en,
   });

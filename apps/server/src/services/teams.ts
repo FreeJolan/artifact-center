@@ -206,18 +206,28 @@ export async function getTeam(ctx: AppContext, principal: Principal, slug: strin
     role,
     canPublish: canPublish(principal.user.role) && (role === 'admin' || role === 'member'),
     createdAt: team.createdAt.toISOString(),
+    toc: team.toc,
     members: members.map((m) => ({ ...m, addedAt: m.addedAt.toISOString() })),
     invites: invites.map((i) => ({ ...i, createdAt: i.createdAt.toISOString() })),
     storage: await storageOf(ctx, { kind: 'team', id: team.id }),
   };
 }
 
+/** Renames the team and changes its settings (`toc`: heading navigation in the viewer for its artifacts). */
 export async function renameTeam(ctx: AppContext, principal: Principal, slug: string, body: Record<string, unknown>) {
   const { team } = await asAdmin(ctx, principal, slug);
-  await ctx.db
-    .update(teams)
-    .set({ name: teamName(body.name) })
-    .where(eq(teams.id, team.id));
+  const patch: Partial<typeof teams.$inferInsert> = {};
+  if (body.name !== undefined) patch.name = teamName(body.name);
+  if (body.toc !== undefined) {
+    if (typeof body.toc !== 'boolean') {
+      throw new AppError(400, 'INVALID_SETTINGS', {
+        en: 'toc must be true or false.',
+        zh: 'toc 必须是 true 或 false。',
+      });
+    }
+    patch.toc = body.toc;
+  }
+  if (Object.keys(patch).length > 0) await ctx.db.update(teams).set(patch).where(eq(teams.id, team.id));
   return getTeam(ctx, principal, slug);
 }
 

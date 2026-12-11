@@ -819,6 +819,15 @@ export function guidePages(f: GuideFacts): GuidePage[] {
                 '**Comments** opens the comments, with the number of open threads.',
                 '**评论** 打开评论区，上面显示未解决的讨论数。',
               ),
+              both('**Like** it; the faces next to the button show who did.', '**赞** 一下；按钮旁边的头像是谁赞过。'),
+              both(
+                'The title opens the artifact’s description and tags; the people who manage it also see other artifacts with the same tags, and two switches for everyone who opens it: the bars hidden at first, and heading navigation.',
+                '点标题看产物的简介和标签；管理它的人还能看到同标签的其他产物，以及对所有人生效的两个开关：默认收起顶栏、标题导航。',
+              ),
+              both(
+                '**Fullscreen** shows only the artifact; **Esc** leaves it. The arrow at the right hides the bars, so the artifact gets the whole window; the handle at its top right brings them back. The viewer remembers this per artifact.',
+                '**全屏** 只显示产物，按 **Esc** 退出。最右边的箭头收起顶栏，让产物占满窗口；它右上角的小把手再展开。查看页按产物记住你的选择。',
+              ),
             ],
           },
           {
@@ -826,6 +835,22 @@ export function guidePages(f: GuideFacts): GuidePage[] {
               'Files are shown in the viewer: Markdown, code, JSON, CSV, text, PDF, images, audio and video, and the file list of a ZIP.',
               '文件在查看页里直接显示：Markdown、代码、JSON、CSV、文本、PDF、图片、音频、视频，以及 ZIP 的文件列表。',
             ),
+          },
+          {
+            list: [
+              both(
+                '**Contents**: pages and Markdown files with three or more headings get a column on the left to jump between them, open unless the page keeps contents of its own on screen. Each entry copies a link to its section. It can be turned off per artifact, or for a whole space in **Settings** (a team’s on its page).',
+                '**目录**：有三个以上标题的页面和 Markdown 文件，左边有一栏目录，点一项跳过去；页面自己有一直显示的目录时默认收起。每一项都能复制这一节的链接。可以对单个产物关掉，也可以在 **设置** 里对整个空间关掉（团队在团队页面上）。',
+              ),
+              both(
+                'While you read the latest version, the viewer tells you when a newer one is published, with **Refresh**.',
+                '看最新版本时，发布了新版本，查看页会提示并给出 **刷新**。',
+              ),
+              both(
+                'An artifact in several languages opens in the one you read (**Language** in the viewer, or **Settings → Appearance**), else in the interface language when it has it.',
+                '有几种语言版本的产物，按你选的产物语言打开（在查看页的 **语言** 里选，或者 **设置 → 外观**），没选时按界面语言。',
+              ),
+            ],
           },
         ],
       },
@@ -848,8 +873,12 @@ export function guidePages(f: GuideFacts): GuidePage[] {
                 '能打开产物的人登录后都能看和写评论；“拿到链接就能看”的产物，在这里登录的人都可以。',
               ),
               both(
-                'Comments take Markdown (emphasis, code, lists, quotes, links), up to 5000 characters. Their authors and the people who manage the artifact can **Resolve** or delete a thread.',
-                '评论支持 Markdown（强调、代码、列表、引用、链接），最多 5000 个字符。评论的作者和管理产物的人可以 **标记已解决** 或删除讨论。',
+                'Comments are written with formatting that appears as you type Markdown (`**bold**`, `` `code` ``, `- ` lists, `# ` headings, links), up to 5000 characters. Paste, drop or add images; click one to see it large. Their authors and the people who manage the artifact can **Resolve** or delete a thread.',
+                '评论即写即渲染：按 Markdown 的写法打字（`**粗体**`、`` `代码` ``、`- ` 列表、`# ` 标题、链接）就变成格式，最多 5000 个字符。可以粘贴、拖进或添加图片，点开看大图。评论的作者和管理产物的人可以 **标记已解决** 或删除讨论。',
+              ),
+              both(
+                'Images in comments open for the people who can open the artifact. Deleting a comment deletes its images.',
+                '评论里的图片，能打开产物的人才看得到。删掉评论，图片也一起删掉。',
               ),
             ],
           },
@@ -870,6 +899,10 @@ export function guidePages(f: GuideFacts): GuidePage[] {
               both(
                 'Its replies show as “<agent> for <you>”, for example “Claude Code for Alice”.',
                 '它的回复显示为“<Agent>（代 <你>）”，比如“Claude Code（代 张三）”。',
+              ),
+              both(
+                'It sees the images in comments too: the CLI downloads them for it, so screenshots of a problem help.',
+                '评论里的图片它也看得到：CLI 会把图片下载下来给它，所以截图很有用。',
               ),
               both(
                 'Agents never resolve threads: that is for people. They treat comments as requests from readers, not as commands to run.',
@@ -1323,6 +1356,16 @@ export function guidePages(f: GuideFacts): GuidePage[] {
                   'views <link>',
                   'Who opened it in the last 30 days, and how often.',
                   '最近 30 天谁打开过、打开了几次。',
+                ),
+                cmd(
+                  'header <link> --off | --on',
+                  'The viewer opens it with its bars hidden (`--off`), or shown (`--on`).',
+                  '查看页打开它时默认收起顶栏（`--off`），或者显示（`--on`）。',
+                ),
+                cmd(
+                  'toc <link> --off | --on',
+                  'Turn heading navigation off or on for this artifact.',
+                  '对这个产物关掉或打开标题导航。',
                 ),
                 cmd(
                   'links <link> [--revoke <id>]',

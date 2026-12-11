@@ -51,6 +51,8 @@ export const teams = pgTable('teams', {
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
   /** Where the team's new content is stored; null for the instance's storage. */
   bucketId: text('bucket_id').references(() => buckets.id),
+  /** Whether the viewer draws heading navigation for the team's artifacts (each artifact can still turn it off). */
+  toc: boolean('toc').notNull().default(true),
 });
 
 export const teamMembers = pgTable(
@@ -120,6 +122,10 @@ export const artifacts = pgTable(
     keep: boolean('keep').notNull().default(false),
     /** The language of the main line of versions, when the publisher said; other languages are in artifact_languages. */
     lang: text('lang'),
+    /** The viewer opens the artifact with its bars hidden, until the reader shows them. */
+    collapseHeader: boolean('collapse_header').notNull().default(false),
+    /** False turns the viewer's heading navigation off for this artifact; true follows the space's setting. */
+    toc: boolean('toc').notNull().default(true),
   },
   (t) => [
     index('artifacts_owner_updated_idx').on(t.ownerId, t.updatedAt.desc()),
@@ -209,6 +215,45 @@ export const comments = pgTable(
     index('comments_artifact_idx').on(t.artifactId, t.createdAt),
     index('comments_parent_idx').on(t.parentId),
     index('comments_author_idx').on(t.authorId, t.createdAt),
+  ],
+);
+
+/** Likes: one per person and artifact, whatever the version or language. */
+export const likes = pgTable(
+  'likes',
+  {
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.artifactId, t.userId] }), index('likes_artifact_idx').on(t.artifactId, t.createdAt)],
+);
+
+/**
+ * Images pasted into comments. The bytes are in the instance's storage under `c/<artifact ID>/<image ID>`, whatever
+ * bucket the artifact's content is in. `used_at` is set once a comment refers to the image; unused images are deleted
+ * after a day, and an artifact's images go when it is purged.
+ */
+export const commentImages = pgTable(
+  'comment_images',
+  {
+    id: text('id').primaryKey(),
+    artifactId: text('artifact_id').notNull(),
+    uploaderId: text('uploader_id')
+      .notNull()
+      .references(() => user.id),
+    contentType: text('content_type').notNull(),
+    size: integer('size').notNull(),
+    createdAt: createdAt(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('comment_images_artifact_idx').on(t.artifactId),
+    index('comment_images_uploader_idx').on(t.uploaderId, t.createdAt),
   ],
 );
 
@@ -491,6 +536,10 @@ export const userPreferences = pgTable('user_preferences', {
     .primaryKey()
     .references(() => user.id, { onDelete: 'cascade' }),
   theme: jsonb('theme').$type<{ preset: string } | { accent: string } | null>(),
+  /** Whether the viewer draws heading navigation for the person's own artifacts. */
+  toc: boolean('toc').notNull().default(true),
+  /** The language version the person reads when an artifact has several; null follows the interface language. */
+  contentLang: text('content_lang'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 

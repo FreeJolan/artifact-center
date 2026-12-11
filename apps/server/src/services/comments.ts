@@ -5,6 +5,7 @@ import { and, asc, count, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 import type { Principal } from '../auth/principal';
 import type { AppContext } from '../context';
 import { type ArtifactRow, canManage, canRead, isInsider, loadArtifact, notFound } from './access';
+import { checkImages, imageIdsIn, markImagesUsed, normalizeImageLinks, releaseImages } from './comment-images';
 
 export const MAX_BODY = 5000;
 const MAX_QUOTE = 300;
@@ -102,6 +103,8 @@ function view(row: CommentRow, author: Author | undefined, principal: Principal,
   return {
     id: row.id,
     body: row.body,
+    /** The images the body shows, as the server checked them: readers' browsers show only these. */
+    images: imageIdsIn(row.body),
     author: author ? { id: author.id, name: author.name, email: insider || mine ? author.email : '' } : null,
     via: row.via,
     agentName: row.agentName,
@@ -233,7 +236,7 @@ export async function createThread(
 ) {
   const principal = signedIn(maybe);
   const artifact = await readable(ctx, principal, artifactId);
-  const text = bodyOf(body.body);
+  const text = normalizeImageLinks(ctx, bodyOf(body.body));
   const anchor = anchorOf(body.anchor);
   let version = artifact.latestVersion;
   if (body.version !== undefined && body.version !== null) {
@@ -255,6 +258,7 @@ export async function createThread(
   const hash = typeof body.hash === 'string' && body.hash ? clean(body.hash, 512) : null;
   await rateLimit(ctx, principal);
   await checkTotal(ctx, artifact.id);
+  const images = await checkImages(ctx, artifact.id, text);
   const agentName = agentNameOf(body.agent);
   const [row] = await ctx.db
     .insert(comments)
@@ -271,6 +275,7 @@ export async function createThread(
       agentName,
     })
     .returning();
+  await markImagesUsed(ctx, images);
   return { artifact, comment: row! };
 }
 
@@ -302,9 +307,10 @@ export async function reply(ctx: AppContext, maybe: Principal | null, threadId: 
       zh: '请回复主题（第一条评论），不要回复某条回复。',
     });
   }
-  const text = bodyOf(body.body);
+  const text = normalizeImageLinks(ctx, bodyOf(body.body));
   await rateLimit(ctx, principal);
   await checkTotal(ctx, artifact.id);
+  const images = await checkImages(ctx, artifact.id, text);
   const agentName = agentNameOf(body.agent);
   const [row] = await ctx.db
     .insert(comments)
@@ -321,6 +327,7 @@ export async function reply(ctx: AppContext, maybe: Principal | null, threadId: 
       agentName,
     })
     .returning();
+  await markImagesUsed(ctx, images);
   return { artifact, root, comment: row! };
 }
 
@@ -340,8 +347,9 @@ export async function updateComment(
         zh: '只有作者能编辑评论。',
       });
     }
-    changes.body = bodyOf(body.body);
+    changes.body = normalizeImageLinks(ctx, bodyOf(body.body));
     changes.editedAt = ctx.now();
+    await checkImages(ctx, artifact.id, changes.body);
   }
   if (body.resolved !== undefined) {
     if (row.parentId) {
@@ -358,6 +366,15 @@ export async function updateComment(
   }
   if (Object.keys(changes).length === 0) return { ok: true as const };
   await ctx.db.update(comments).set(changes).where(eq(comments.id, row.id));
+  if (changes.body !== undefined) {
+    await markImagesUsed(ctx, imageIdsIn(changes.body));
+    const kept = new Set(imageIdsIn(changes.body));
+    await releaseImages(
+      ctx,
+      artifact.id,
+      imageIdsIn(row.body).filter((image) => !kept.has(image)),
+    );
+  }
   return { ok: true as const };
 }
 
@@ -370,7 +387,18 @@ export async function deleteComment(ctx: AppContext, maybe: Principal | null, id
       zh: '只有作者和管理这个产物的人能删除评论。',
     });
   }
-  await ctx.db.update(comments).set({ deletedAt: ctx.now() }).where(eq(comments.id, row.id));
+  // Deleting a thread deletes its replies too, and the images no remaining comment shows.
+  const gone = await ctx.db
+    .update(comments)
+    .set({ deletedAt: ctx.now() })
+    .where(
+      and(
+        isNull(comments.deletedAt),
+        row.parentId ? eq(comments.id, row.id) : or(eq(comments.id, row.id), eq(comments.parentId, row.id)),
+      ),
+    )
+    .returning({ body: comments.body });
+  await releaseImages(ctx, artifact.id, [...new Set(gone.flatMap((comment) => imageIdsIn(comment.body)))]);
   return { ok: true as const, deleted: row.id };
 }
 

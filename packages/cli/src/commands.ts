@@ -1,9 +1,10 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { ARTIFACT_ID_PATTERN } from '@artifact-center/core';
 import { CliError, type ParsedArgs, splitEmails, splitTags } from './args';
 import { collect } from './collect';
-import { loadProfile, type Profile, tokenFromEnv, updateProfile } from './config';
+import { homeDir, loadProfile, type Profile, tokenFromEnv, updateProfile } from './config';
 import { type Auth, authHeaders, CLI_VERSION, call, describeFetchError, USER_AGENT } from './http';
 
 // biome-ignore lint/suspicious/noExplicitAny: server responses are untyped JSON that the CLI passes through.
@@ -453,14 +454,110 @@ export function detectAgent(env: NodeJS.ProcessEnv = process.env): string | unde
 }
 
 /** Comment threads: open ones on one artifact (`--all` includes resolved), or open ones on everything I manage. */
+const IMAGE_PATH = '/api/v1/comment-images/';
+const IMAGE_ID_RE = /\/api\/v1\/comment-images\/([0-9a-z]{20})/g;
+const MAX_IMAGE_DOWNLOADS = 50;
+
+/**
+ * Images in comments: their addresses become full links, and each image is downloaded (once) into
+ * `<ARTIFACT_CENTER_HOME>/comment-images/`, readable only by this user, so the agent can look at screenshots.
+ */
+async function withImages(server: string, auth: Auth, artifacts: Json[]): Promise<Json[]> {
+  const dir = path.join(homeDir(), 'comment-images');
+  let downloads = 0;
+  const fetchImage = async (id: string): Promise<string | null> => {
+    const file = path.join(dir, id);
+    for (const ext of ['png', 'jpg', 'gif', 'webp']) {
+      try {
+        await fs.access(`${file}.${ext}`);
+        return `${file}.${ext}`;
+      } catch {}
+    }
+    if (downloads >= MAX_IMAGE_DOWNLOADS) return null;
+    downloads += 1;
+    try {
+      const response = await fetch(`${server}${IMAGE_PATH}${id}`, {
+        headers: { 'user-agent': USER_AGENT, ...authHeaders(auth) },
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!response.ok) return null;
+      const type = response.headers.get('content-type') ?? '';
+      const ext = type.includes('png') ? 'png' : type.includes('jpeg') ? 'jpg' : type.includes('gif') ? 'gif' : 'webp';
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      await fs.writeFile(`${file}.${ext}`, new Uint8Array(await response.arrayBuffer()), { mode: 0o600 });
+      return `${file}.${ext}`;
+    } catch {
+      return null;
+    }
+  };
+  const convert = async (comment: Json): Promise<Json> => {
+    const body = String(comment.body ?? '');
+    // The server lists the images it found in the body; older servers do not, so look for them then.
+    const ids: string[] = Array.isArray(comment.images)
+      ? comment.images.filter((id: unknown): id is string => typeof id === 'string' && /^[0-9a-z]{20}$/.test(id))
+      : [...new Set([...body.matchAll(IMAGE_ID_RE)].map((match) => match[1]!))];
+    if (ids.length === 0) return comment;
+    const images = [];
+    for (const id of ids) images.push({ url: `${server}${IMAGE_PATH}${id}`, file: await fetchImage(id) });
+    return { ...comment, body: body.split(IMAGE_PATH).join(`${server}${IMAGE_PATH}`), images };
+  };
+  const out = [];
+  for (const artifact of artifacts) {
+    const threads = [];
+    for (const thread of (artifact.threads ?? []) as Json[]) {
+      const replies = [];
+      for (const reply of (thread.replies ?? []) as Json[]) replies.push(await convert(reply));
+      threads.push({ ...(await convert(thread)), replies });
+    }
+    out.push({ ...artifact, threads });
+  }
+  return out;
+}
+
 export async function commentsCommand(server: string, args: ParsedArgs): Promise<Json> {
   const auth = await requireAuth(server, { startSignIn: false });
   const ref = args.positional[1];
-  if (!ref) return authed<Json>(server, auth, 'GET', '/api/v1/comments');
+  if (!ref) {
+    const result = await authed<Json>(server, auth, 'GET', '/api/v1/comments');
+    return { ...result, artifacts: await withImages(server, auth, result.artifacts ?? []) };
+  }
   const id = parseArtifactRef(ref);
   const status = args.options.all ? 'all' : 'open';
   const result = await authed<Json>(server, auth, 'GET', `/api/v1/artifacts/${id}/comments?status=${status}`);
-  return { ok: true, artifacts: [{ artifactId: id, threads: result.threads }] };
+  return { ok: true, artifacts: await withImages(server, auth, [{ artifactId: id, threads: result.threads }]) };
+}
+
+/**
+ * How the viewer opens an artifact for everyone: `header` (its bars hidden at first) and `toc` (heading navigation).
+ * Each takes --off or --on.
+ */
+export async function viewerSetting(server: string, args: ParsedArgs, setting: 'header' | 'toc'): Promise<Json> {
+  const ref = args.positional[1];
+  const { on, off } = args.options;
+  if (!ref || Boolean(on) === Boolean(off)) {
+    throw new CliError('INVALID_ARGUMENT', `Usage: ${setting} <link> --off | --on`);
+  }
+  const auth = await requireAuth(server, { startSignIn: false });
+  // header --off hides the bars: collapseHeader true.
+  const patch = setting === 'header' ? { collapseHeader: Boolean(off) } : { toc: Boolean(on) };
+  const result = await authed<Json>(server, auth, 'PATCH', `/api/v1/artifacts/${parseArtifactRef(ref)}`, patch);
+  const artifact = result.artifact ?? {};
+  const output: Json = {
+    ok: true,
+    id: artifact.id,
+    viewUrl: artifact.viewUrl,
+    collapseHeader: artifact.collapseHeader,
+    toc: artifact.tocSetting?.artifact ?? artifact.toc,
+  };
+  if (setting === 'toc' && on && artifact.tocSetting && !artifact.tocSetting.space) {
+    output.note =
+      'Heading navigation is turned off for the whole space in its settings, so the viewer still shows none.';
+  }
+  const shown = artifact.kind === 'site' || ['markdown'].includes(artifact.file?.previewKind);
+  if (setting === 'toc' && on && artifact.tocSetting?.space && !shown) {
+    output.note = 'Heading navigation is drawn for sites and Markdown files only; this artifact shows none.';
+  }
+  return output;
 }
 
 /** Answers a thread as the signed-in person, labelled with the agent's name. */
